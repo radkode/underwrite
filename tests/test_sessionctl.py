@@ -166,6 +166,55 @@ class InitializingAndDocuments(SessionCtlCase):
 
 
 class ApplyingAndRecovering(SessionCtlCase):
+    def test_refused_next_can_be_corrected_and_acknowledged_without_another_click(self):
+        self.init()
+        store = self.store()
+        action = store.produce("nav-1", None, "next", "")
+        seq = action["seq"]
+        before = store.snapshot()
+        beat = dict(FLAG, n=2, slots=dict(FLAG["slots"], what="word " * 26))
+        envelope = {
+            "result": {"kind": "walk", "cursor": 2, "current_beat": 2},
+            "session": dict(before[0], cursor=2, current_beat=2),
+            "beats": [beat],
+        }
+
+        refused = self.invoke("apply", self.root, seq, value=envelope)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("beat 2: what is 26 words, over 25", refused.stderr)
+        self.assertIn(f"next action {seq} is still queued", refused.stderr)
+        self.assertIn(f"retry apply for sequence {seq}", refused.stderr)
+        self.assertIn("ack only after apply succeeds", refused.stderr)
+        self.assertEqual(store.head(), action)
+        self.assertEqual(store.snapshot(), before)
+
+        beat["slots"]["what"] = "The release is unpinned."
+        applied = self.success("apply", self.root, seq, value=envelope)
+        self.assertEqual(applied["action_id"], action["action_id"])
+        self.assertEqual(self.success("ack", self.root, seq), {"handled_seq": seq})
+        self.assertIsNone(store.head())
+        session, beats = store.snapshot()
+        self.assertEqual(session["current_beat"], 2)
+        self.assertEqual([entry["n"] for entry in beats], [1, 2])
+
+        beat["slots"]["what"] = "A different application."
+        replay = self.invoke("apply", self.root, seq, value=envelope)
+        self.assertEqual(replay.returncode, 1)
+        self.assertIn("already has a different application", replay.stderr)
+        self.assertNotIn("still queued", replay.stderr)
+
+    def test_retry_hint_requires_the_requested_navigation_to_be_at_the_head(self):
+        self.init()
+        store = self.store()
+        question = store.produce("ask-1", 1, "question", "Which release?")
+        navigation = store.produce("nav-1", None, "next", "")
+        for action in (question, navigation):
+            with self.subTest(action=action["action"]):
+                refused = self.invoke("apply", self.root, action["seq"], value={"result": {}})
+                self.assertEqual(refused.returncode, 1)
+                self.assertNotIn("still queued", refused.stderr)
+        self.assertEqual(store.head(), question)
+
     def test_apply_and_ack_publish_the_committed_absolute_result(self):
         self.init()
         store = self.store()

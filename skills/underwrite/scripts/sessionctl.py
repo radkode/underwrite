@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from session_store import DROP_REASONS, FLAG_STATES, SessionStore, StoreError  # noqa: E402
+from session_store import DROP_REASONS, FLAG_STATES, NAVIGATION, SessionStore, StoreError  # noqa: E402
 from diff_lines import LOCATION_LINE, resolve_path  # noqa: E402
 from pr_snapshot import (  # noqa: E402
     ReviewPrePostCheckFailed,
@@ -509,7 +509,20 @@ def run(args, *, runner=gh_runner):
     elif args.command == "apply":
         application, session, beats, _evidence = application_input(args.source)
         store = SessionStore(args.session)
-        result = store.apply(args.seq, application, session=session, beats=beats)
+        try:
+            result = store.apply(args.seq, application, session=session, beats=beats)
+        except StoreError as error:
+            head = store.head()
+            if (
+                head and head["seq"] == args.seq
+                and head["state"] == "produced" and head["action"] in NAVIGATION
+            ):
+                raise StoreError(
+                    f"{error}\nThe {head['action']} action {args.seq} is still queued. "
+                    f"Correct the input and retry apply for sequence {args.seq}. "
+                    "Run ack only after apply succeeds. No new click is needed."
+                ) from error
+            raise
     elif args.command == "ack":
         store = SessionStore(args.session)
         result = store.ack(args.seq)
