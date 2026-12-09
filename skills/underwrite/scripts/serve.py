@@ -110,7 +110,7 @@ class Session:
         self.store = store or SessionStore(root)
         self.findings = self.store.export_json()["findings"]
         # The frozen diff never moves, so its allowlist is read once per session.
-        self.paths = rr().changed_paths(root, self.store.snapshot()[0])
+        self.sources = rr().frozen_sources(root, self.store.snapshot()[0])
         # Constructing the store above migrates a legacy directory into one.
         self.stored = rr().stored(root)
         self.cond = threading.Condition()
@@ -169,7 +169,7 @@ class Session:
             session, beats, css, problems, _ = self.load()
             render = rr()
             page = render.SHELL + render.render(
-                session, beats, css, problems, live=False, paths=self.paths,
+                session, beats, css, problems, live=False, sources=self.sources,
                 is_stored=self.stored,
             )
             _atomic_write(self.root / PARTIAL_PAGE, page.encode("utf-8"))
@@ -400,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
                 page = render.SHELL + render.render(
                     session, beats, css, problems, live=True,
                     phase=self.session.status.get("phase"),
-                    paths=self.session.paths, is_stored=self.session.stored,
+                    sources=self.session.sources, is_stored=self.session.stored,
                     validation_problems=all_problems,
                 )
                 return self.send(200, page, "text/html")
@@ -411,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                     rr().body_html(
                         session, beats, problems, True,
                         phase=self.session.status.get("phase"),
-                        paths=self.session.paths, is_stored=self.session.stored,
+                        sources=self.session.sources, is_stored=self.session.stored,
                         validation_problems=all_problems,
                     ),
                     "text/html",

@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from diff_lines import LOCATION_LINE, resolve_path  # noqa: E402
+from diff_lines import LOCATION_LINE, quote_sources, resolve_path  # noqa: E402
 from session_store import (
     AUDIENCE_MODES,
     BEAT_SLOTS as SLOTS,
@@ -345,7 +345,7 @@ LIVE_JS = """<script>
     if (!sending) enable(connected && usable && awaitingSeq === null);
   }
 
-  const enable = on => document.querySelectorAll('.act, .note, .why')
+  const enable = on => document.querySelectorAll('.act, .note, .why, .quote-ask')
     .forEach(el => el.disabled = !on || (done && el.dataset.action === 'next'));
 
   async function swap(targetRev) {
@@ -522,8 +522,29 @@ LIVE_JS = """<script>
     await sendAction(pending || fresh, n);
   }
 
+  function quotedPrefix(row, value) {
+    const beat = row.closest('.beat');
+    if (!beat) return '';
+    const line = [...beat.querySelectorAll('.quote-ask')].find(b => value.startsWith(b.dataset.quote));
+    return line ? line.dataset.quote : '';
+  }
+
+  function draftLineQuestion(button) {
+    disarm();
+    const row = button.closest('.beat').querySelector('.acts');
+    const note = row.querySelector('.note');
+    const previous = quotedPrefix(row, note.value);
+    const words = note.value.slice(previous.length) || 'What does this line do?';
+    note.value = button.dataset.quote + words;
+    keepDraft(row.dataset.acts, note.value);
+    row.querySelector('.act-msg').textContent = 'Edit your question, then press Enter or Ask question.';
+    note.focus();
+    note.setSelectionRange(button.dataset.quote.length, note.value.length);
+  }
+
   const wire = () => {
     document.querySelectorAll('.act').forEach(b => b.onclick = () => act(b));
+    document.querySelectorAll('.quote-ask').forEach(b => b.onclick = () => draftLineQuestion(b));
     document.querySelectorAll('.why').forEach(b => b.onclick = () => pick(b));
     if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
       document.querySelectorAll('[data-mod]').forEach(k => k.textContent = 'Ctrl+');
@@ -548,6 +569,12 @@ LIVE_JS = """<script>
     if (target && target.classList && target.classList.contains('note')) {
       if (event.key !== 'Enter') return;
       const row = target.closest('.acts');
+      if (quotedPrefix(row, target.value)) {
+        const ask = row.querySelector('[data-action="question"]');
+        event.preventDefault();
+        if (!ask.disabled) act(ask);
+        return;
+      }
       const primary = row.querySelector('.act.primary');
       const modified = event.metaKey || event.ctrlKey;
       const usePrimary = primary && (modified || primary.dataset.action === 'decide');
@@ -672,16 +699,69 @@ def validate(beat, mode="branch", final=False):
     return validate_beat(beat, mode, final)
 
 
-def diff_html(lines):
-    out = []
-    for line in lines:
-        head = line[:1]
-        kind = {"+": "add", "-": "del", " ": "ctx"}.get(head, "file")
-        out.append(f'<span class="l {kind}">{html.escape(line, quote=False)}</span>')
-    return (
-        '<div class="diff"><span class="diff-cap">Quoted from the change</span>'
-        f'<pre>{"".join(out)}</pre></div>'
-    )
+STRING_TOKEN = r'''(?P<string>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
+PYTHON_TOKEN = re.compile(STRING_TOKEN + r'|(?P<comment>#.*)|(?P<keyword>\b(?:async|await|class|'
+                          r'def|else|for|from|if|import|raise|return|try|while|yield)\b)')
+JS_TOKEN = re.compile(STRING_TOKEN + r'|(?P<comment>//.*)|(?P<keyword>\b(?:async|await|class|const|'
+                      r'else|export|for|from|function|if|import|let|return|throw|try|while|yield)\b)')
+
+
+def quoted_code(line, path):
+    suffix = Path(path).suffix.lower()
+    if suffix not in {".py", ".js", ".jsx", ".mjs", ".ts", ".tsx"}:
+        return html.escape(line)
+    pieces = []
+    end = 0
+    tokens = PYTHON_TOKEN if suffix == ".py" else JS_TOKEN
+    for token in tokens.finditer(line):
+        pieces.append(html.escape(line[end:token.start()]))
+        pieces.append(f'<span class="tok-{token.lastgroup}">{html.escape(token.group())}</span>')
+        end = token.end()
+    return "".join(pieces) + html.escape(line[end:])
+
+
+def diff_html(beat, sources, live, questions):
+    where = str(beat.get("where") or "")
+    cited = LOCATION_LINE.fullmatch(where)
+    candidate = cited["path"] if cited else where
+    path = resolve_path(candidate, sources) if sources else None
+    locations = sources[path] if path else {}
+    out = ['<div class="diff"><span class="diff-cap">Quoted from the change</span>']
+    if path or where:
+        out.append(f'<code class="quote-path">{html.escape(path or where)}</code>')
+    if live:
+        out.append('<p class="quote-help">Select a line to draft a question.</p>')
+    remaining = list(questions)
+    for i, line in enumerate(beat["diff"], 1):
+        location = locations.get(line)
+        kind = {"+": "add", "-": "del", " ": "ctx"}.get(line[:1], "file")
+        if location:
+            file, side, number = location
+            label = f"{side.title()} {number}"
+            if file != path:
+                label = f"{file} · {label}"
+            name = file if file.isprintable() else repr(file)
+            reference = f"{name}:{number} ({side})"
+        else:
+            label = f"Quote {i}"
+            snippet = " ".join(line.split())[:100]
+            reference = f"Quote {i} ({snippet})"
+        prefix = f"{reference}: "
+        contents = (f'<span class="quote-gutter">{html.escape(label)}</span>'
+                    f'<code>{quoted_code(line, path or candidate)}</code>')
+        if live:
+            out.append(f'<button type="button" class="l {kind} quote-ask" data-quote="{attr(prefix)}" '
+                       f'aria-label="Ask about {attr(reference)}: {attr(line)}">{contents}</button>')
+        else:
+            out.append(f'<div class="l {kind}">{contents}</div>')
+        replies = [q for q in remaining if q["question"].startswith(prefix)]
+        if replies:
+            out.append(questions_html(replies))
+            remaining = [q for q in remaining if q not in replies]
+    if any(not locations.get(line) for line in beat["diff"]):
+        out.append('<p class="quote-help">“Quote” numbers show excerpt order. '
+                   'The exact source line could not be verified.</p>')
+    return "".join(out) + "</div>", remaining
 
 
 def decision_text(beat, mode, replacement=False, untrusted_pr=False):
@@ -862,17 +942,18 @@ def stored(root):
     return (root / "session.sqlite3").exists()
 
 
-def changed_paths(root, session):
-    """The frozen allowlist, empty when there is no PR to link into."""
+def frozen_sources(root, session):
+    """Read file names and quoted-line locations from the same verified snapshot."""
     target = session.get("target")
     if not isinstance(target, dict) or target.get("kind") != "github_pr":
-        return ()
+        return {}
     if not (target.get("repo") and target.get("head_sha")):
-        return ()
+        return {}
     # Reading the allowlist must not attempt the migration write a legacy session needs.
     if not stored(root):
-        return ()
-    return tuple(SessionStore(root).changed_paths())
+        return {}
+    _target, data = SessionStore(root).read_verified_target_diff()
+    return quote_sources(data)
 
 
 def where_html(where, paths, target):
@@ -1043,7 +1124,7 @@ def beat_html(
     replacement=False,
     untrusted_pr=False,
     stage=False,
-    paths=(),
+    sources=None,
     target=None,
 ):
     suffix, token = state_token(beat.get("state"), mode, bool(beat.get("landed")))
@@ -1089,8 +1170,11 @@ def beat_html(
     attested = attestation_html(beat)
     if attested:
         body.append(attested)
+    questions = beat.get("questions") or []
+    remaining_questions = questions
     if beat.get("diff"):
-        body.append(diff_html(beat["diff"]))
+        excerpt, remaining_questions = diff_html(beat, sources, live, questions)
+        body.append(excerpt)
     if fix_row:
         body.append(f'<dl class="slots fix-row">{"".join(fix_row)}</dl>')
     reading = second_read_html(beat.get("second_read"))
@@ -1108,9 +1192,8 @@ def beat_html(
             f'<div class="call"><span class="lbl">{label} · item '
             f'{n}</span><q>{md(beat["call"])}</q></div>'
         )
-    questions = beat.get("questions") or []
-    if questions:
-        body.append(questions_html(questions))
+    if remaining_questions:
+        body.append(questions_html(remaining_questions))
     delivery = delivery_html(beat, mode, replacement, untrusted_pr)
     if delivery:
         body.append(delivery)
@@ -1192,6 +1275,8 @@ def beat_html(
             )
         if stage:
             advance = '<button class="act" data-action="next">Next item</button>'
+            if beat.get("diff"):
+                enter += " or sends a line question"
             hints = [f"<kbd>Enter</kbd> {enter}"]
             if mod:
                 hints.append(f'<kbd><span data-mod>⌘</span>Enter</kbd> {mod}')
@@ -1225,7 +1310,7 @@ def beat_html(
         f'<span class="b-claim"><span class="state">{token}</span> &nbsp;'
         f'{md(beat.get("claim", ""))}{chip}</span>'
         f'<span class="b-path">'
-        f'{where_html(beat.get("where", ""), paths, target or {})}</span>'
+        f'{where_html(beat.get("where", ""), sources, target or {})}</span>'
         + (f'<span class="b-call">“{md(beat["call"])}”'
            + (f' <span class="b-why">· {why}</span>' if why else "")
            + "</span>" if beat.get("call") else "")
@@ -1566,7 +1651,7 @@ def posted_review_links(session, beats, is_stored):
 
 
 def body_html(
-    session, beats, problems_by_n, live=False, phase=None, paths=(),
+    session, beats, problems_by_n, live=False, phase=None, sources=None,
     validation_problems=(), is_stored=False,
 ):
     """Everything below the masthead. This is what /fragment re-serves on a change."""
@@ -1601,7 +1686,7 @@ def body_html(
                 current, problems_by_n.get(current.get("n")), True,
                 live=True, mode=mode, replacement=replacement,
                 untrusted_pr=untrusted_pr, stage=True,
-                paths=paths, target=session.get("target"),
+                sources=sources, target=session.get("target"),
             ) if current else ""
             parts.append(stage_html(session, beats, current, card))
     ledger = [b for b in beats if b is not current]
@@ -1660,7 +1745,7 @@ def body_html(
                 mode=mode,
                 replacement=replacement,
                 untrusted_pr=untrusted_pr,
-                paths=paths,
+                sources=sources,
                 target=session.get("target"),
             )
             for b in picked
@@ -1749,7 +1834,7 @@ def head_html(linked, identity):
 
 
 def render(
-    session, beats, css, problems_by_n, live=False, phase=None, paths=(),
+    session, beats, css, problems_by_n, live=False, phase=None, sources=None,
     is_stored=False, validation_problems=(),
 ):
     target = session.get("target") if isinstance(session.get("target"), dict) else {}
@@ -1789,7 +1874,7 @@ def render(
     parts.append("</header>")
     parts.append(f'<div id="live-body" data-mode="{session_mode(session)}">')
     parts.append(body_html(
-        session, beats, problems_by_n, live, phase, paths,
+        session, beats, problems_by_n, live, phase, sources,
         validation_problems=validation_problems, is_stored=is_stored,
     ))
     parts.append("</div>")
@@ -1970,14 +2055,14 @@ def main():
         session, beats, css, problems_by_n, all_problems = load(
             root, css_path, args.final
         )
-        paths = changed_paths(root, session)
+        sources = frozen_sources(root, session)
     except (OSError, sqlite3.Error, StoreError, json.JSONDecodeError) as err:
         sys.exit(f"render-report: {err}")
 
     out = Path(args.out).expanduser() if args.out else root / "report.html"
     page = render(
         session, beats, css, problems_by_n, args.live,
-        paths=paths, is_stored=stored(root), validation_problems=all_problems,
+        sources=sources, is_stored=stored(root), validation_problems=all_problems,
     )
     out.write_text(SHELL + page if args.standalone else page, encoding="utf-8")
 
