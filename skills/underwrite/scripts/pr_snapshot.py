@@ -579,38 +579,8 @@ def _listing(paths):
     return f"{shown} and {hidden} more" if hidden > 0 else shown
 
 
-def _fresh_base_hint(top, base_sha):
-    common = Path(
-        os.fsdecode(_git(["rev-parse", "--git-common-dir"], top, safe=True).strip())
-    )
-    common = (top / common).resolve()
-    root = common.parent if common.name == ".git" else top
-    # Outside the refused tree: agents load instruction files from every parent directory.
-    name = f"{root.name}-underwrite-base-{base_sha[:12]}"
-    path = root.parent / name
-    suffix = 1
-    while os.path.lexists(path):
-        suffix += 1
-        path = root.parent / f"{name}-{suffix}"
-    quoted = shlex.quote(str(path))
-    # Hooks may come from the refused tree, and a sparse main copies its patterns over.
-    git = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false"
-    here = f"{git} -C {shlex.quote(str(root))}"
-    command = (
-        f"{here} worktree add --detach {quoted} {base_sha}"
-        f" && {git} -C {quoted} sparse-checkout disable"
-    )
-    try:
-        _commit(top, base_sha)
-    except SnapshotError:
-        command = f"{here} fetch origin {base_sha} && {command}"
-    return (
-        f"make a fresh checkout of the exact base with `{command}`, then restart "
-        f"the review from {quoted}"
-    )
-
-
-def _controller_at_base(repo_root, base_sha):
+def check_base_checkout(repo_root, base_sha, repo, number):
+    hint = f"start a fresh review from your terminal: underwrite https://github.com/{repo}/pull/{number}"
     requested = Path(repo_root).expanduser().resolve()
     try:
         top = Path(
@@ -625,12 +595,12 @@ def _controller_at_base(repo_root, base_sha):
     if head != base_sha:
         raise TargetMoved(
             f"controller checkout is at {head}, not the frozen base {base_sha}; "
-            + _fresh_base_hint(top, base_sha)
+            + hint
         )
     try:
         _reject_unclean(top)
     except _UncleanController as error:
-        raise SnapshotError(f"{error}; {_fresh_base_hint(top, base_sha)}") from error
+        raise SnapshotError(f"{error}; {hint}") from error
     return {"controller_root": str(top), "base_sha": head}
 
 
@@ -1155,7 +1125,7 @@ def capture(store, repo, number, controller_root, api=load_pr):
         raise SnapshotError(
             f"GitHub returned PR {identity['number']}, not {number}"
         )
-    _controller_at_base(controller_root, identity["base_sha"])
+    check_base_checkout(controller_root, identity["base_sha"], requested_repo, number)
 
     clone_url = _field(first, ("base", "repo", "clone_url"), str)
     changed_files = _field(first, ("changed_files",))
@@ -1232,7 +1202,7 @@ def capture(store, repo, number, controller_root, api=load_pr):
             "merge_base_sha": merge_base,
             "changed_files": changed_files,
         }
-        _controller_at_base(controller_root, identity["base_sha"])
+        check_base_checkout(controller_root, identity["base_sha"], requested_repo, number)
         frozen = store.freeze_target(
             target,
             diff,
@@ -1250,7 +1220,7 @@ def capture(store, repo, number, controller_root, api=load_pr):
 
 def check_controller(store, repo_root):
     target = store.verify_target_files()
-    return _controller_at_base(repo_root, target["base_sha"])
+    return check_base_checkout(repo_root, target["base_sha"], target["repo"], target["number"])
 
 
 def check(store, require_open=False, api=load_pr):

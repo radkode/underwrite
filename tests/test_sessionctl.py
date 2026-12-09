@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -597,14 +596,10 @@ class TargetCommands(SessionCtlCase):
         moved = self.invoke("check-controller", self.root, self.repo)
         self.assertEqual(moved.returncode, 2)
         self.assertIn(f"not the frozen base {self.base}", moved.stderr)
-        command = moved.stderr.split("`")[1]
-        fresh = shlex.split(moved.stderr.split("then restart the review from ", 1)[1])[0]
-        self.assertIn(f"worktree add --detach {shlex.quote(fresh)} {self.base}", command)
-        self.assertIn("-c core.hooksPath=/dev/null", command)
-        subprocess.run(command, shell=True, check=True, capture_output=True)
-        self.assertFalse(Path(fresh).resolve().is_relative_to(self.repo.resolve()))
-
-        exact = self.invoke("check-controller", self.root, fresh)
+        self.assertIn("underwrite https://github.com/acme/widget/pull/7", moved.stderr)
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "--detach", self.base],
+                       check=True, capture_output=True)
+        exact = self.invoke("check-controller", self.root, self.repo)
         self.assertEqual(exact.returncode, 0, exact.stderr)
         self.assertEqual(json.loads(exact.stdout)["base_sha"], self.base)
 
