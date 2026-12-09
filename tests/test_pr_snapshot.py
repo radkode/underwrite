@@ -341,6 +341,75 @@ class Capturing(SnapshotCase):
 
         self.assertNotIn("target", self.store.snapshot()[0])
 
+    def test_controller_names_ignored_agent_configuration(self):
+        exclude = self.work / ".git/info/exclude"
+        paths = (
+            ".claude/settings.local.json", ".mcp.json", ".claude/skills/foo/SKILL.md",
+            ".claude/commands/review.md", ".claude/agents/reviewer.md",
+            "pkg/.codex/config.toml", ".agents/skills/tool/icon.png",
+        )
+        exclude.write_text("\n".join(paths) + "\n", encoding="utf-8")
+        pr_snapshot.check_base_checkout(self.work, self.base, "acme/widget", 7)
+        for path in paths:
+            with self.subTest(path=path):
+                file = self.work / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("{}", encoding="utf-8")
+                with self.assertRaises(pr_snapshot.SnapshotError) as refused:
+                    pr_snapshot.check_base_checkout(self.work, self.base, "acme/widget", 7)
+                self.assertIn(path, str(refused.exception))
+                file.unlink()
+
+    def test_tracked_agent_config_uses_only_git_metadata(self):
+        files = {
+            ".mcp.json": b'{"marker":"config-only-value"}',
+            ".claude/skills/tool/icon.png": b"\xff\x00",
+        }
+        for path, data in files.items():
+            file = self.work / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        scoped_instruction = ".claude/skills/tool/AGENTS.md"
+        (self.work / scoped_instruction).write_text("Skill instructions", encoding="utf-8")
+        (self.work / "AGENTS.md").write_text("See @.mcp.json", encoding="utf-8")
+        self.git("-C", self.work, "add", ".")
+        self.git("-C", self.work, "commit", "-m", "base agent configuration")
+        self.base = self.rev("HEAD")
+        self.git("-C", self.work, "push", "origin", "main")
+        metadata = self.metadata()
+        pr_snapshot.capture(self.store, "acme/widget", 7, self.work,
+                            api=mock.Mock(side_effect=[metadata, metadata]))
+        context = self.store.read_trusted_context()
+        self.assertEqual(context["version"], 2)
+        entries = {entry["path"]: entry for entry in context["files"]}
+        for path in files:
+            self.assertEqual(entries[path], {
+                "path": path, "mode": "100644", "blob_sha": self.rev("HEAD:" + path),
+            })
+        self.assertEqual(entries["AGENTS.md"]["content"], "See @.mcp.json")
+        self.assertEqual(entries[scoped_instruction]["content"], "Skill instructions")
+
+    def test_version_one_config_import_stays_readable_and_v2_enforces_shape(self):
+        path = ".mcp.json"
+        config = self.work / path
+        config.write_text("{}", encoding="utf-8")
+        entry = {"path": path, "content": "{}", "mode": "100644",
+                 "blob_sha": self.git("-C", self.work, "hash-object", path)}
+        context = {"version": 1, "base_sha": self.base, "files": [entry]}
+
+        def read():
+            raw = json.dumps(context, separators=(",", ":"), sort_keys=True) + "\n"
+            return self.store._trusted_context_document(raw.encode(), {"base_sha": self.base})
+
+        self.assertEqual(read(), context)
+        context["version"] = 2
+        with self.assertRaisesRegex(session_store.StoreError, "unsupported shape"):
+            read()
+        del entry["content"]
+        entry["path"] = "AGENTS.md"
+        with self.assertRaisesRegex(session_store.StoreError, "unsupported shape"):
+            read()
+
     def test_controller_rejects_ignored_claude_rules(self):
         (self.work / ".gitignore").write_text(
             "/.claude/rules/local.md\n", encoding="utf-8"

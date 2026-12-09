@@ -202,7 +202,9 @@ versioned `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, and
 `CONTRIBUTING.md`, every `REVIEW.md` at any depth, and files under `docs/adr/` or
 `docs/adrs/`. Freezing every scope keeps later static reads governed even when they follow
 the review into an unchanged path. Its digest and byte count are part of the frozen
-target.
+target. Version 2 also records the path, Git mode and blob ID of repository agent
+configuration, including Claude settings, MCP configuration, agent definitions and skill
+assets. These entries carry metadata only, even when an instruction imports the path.
 Read the verified object only through the store, never by opening that compatibility file:
 
 ```bash

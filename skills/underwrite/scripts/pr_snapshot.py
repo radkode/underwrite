@@ -18,26 +18,23 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from diff_lines import HUNK, clean_path, parse_diff
+from governing_paths import CONFIG_FILES, CONFIG_TREES, INSTRUCTION_NAMES, is_agent_config, metadata_only
 from session_store import Conflict, StoreError
 
 
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-_GOVERNING_NAMES = {
-    b"AGENTS.md",
-    b"AGENTS.override.md",
-    b"CLAUDE.md",
-    b"CLAUDE.local.md",
-}
+_GOVERNING_NAMES = {name.encode("ascii") for name in INSTRUCTION_NAMES}
 _GOVERNING_GLOBS = (
-    ":(glob)**/AGENTS.md",
-    ":(glob)**/AGENTS.override.md",
-    ":(glob)**/CLAUDE.md",
-    ":(glob)**/CLAUDE.local.md",
+    *(f":(glob)**/{name}" for name in sorted(INSTRUCTION_NAMES)),
     ":(glob)**/.claude",
     ":(glob)**/.claude/rules",
     ":(glob)**/.claude/rules/**",
     ":(glob)**/.claude/rules/**/*.md",
+    ":(glob)**/.codex",
+    ":(glob)**/.agents",
+    *(f":(glob)**/{path}" for path in (*CONFIG_FILES, *CONFIG_TREES)),
+    *(f":(glob)**/{tree}/**" for tree in CONFIG_TREES),
 )
 _FILTER_COMMAND = re.compile(rb"filter\..+\.(?:clean|process)", re.IGNORECASE)
 _PROMISOR_REMOTE = re.compile(
@@ -269,7 +266,9 @@ def _fetch_pr_objects(repo, clone_url, identity, number):
 
 def _governing_link_path(path):
     return (
-        path in (b".claude", b".claude/rules")
+        path.rsplit(b"/", 1)[-1] in (b".claude", b".codex", b".agents")
+        or is_agent_config(os.fsdecode(path))
+        or path == b".claude/rules"
         or path.startswith(b".claude/rules/")
         or path.rsplit(b"/", 1)[-1] in _GOVERNING_NAMES
     )
@@ -745,6 +744,8 @@ def _initial_context_paths(entries):
     if b"CONTRIBUTING.md" in entries:
         selected[b"CONTRIBUTING.md"] = False
     for path in entries:
+        if is_agent_config(os.fsdecode(path)):
+            selected[path] = False
         if _review_guide_path(path):
             selected[path] = False
         if path.rsplit(b"/", 1)[-1] in _GOVERNING_NAMES:
@@ -824,19 +825,20 @@ def _trusted_context(repo, base_sha, destination):
             mode, _kind, blob_sha = entry
             try:
                 text_path = path.decode("utf-8")
-                raw, content = _tree_text(repo, path, entry)
+                record = {
+                    "blob_sha": blob_sha.decode("ascii"),
+                    "mode": mode.decode("ascii"),
+                    "path": text_path,
+                }
+                if not metadata_only(text_path):
+                    raw, record["content"] = _tree_text(repo, path, entry)
+                    total_bytes += len(raw)
             except UnicodeError as error:
                 raise SnapshotError("trusted base context must be UTF-8") from error
-            total_bytes += len(raw)
             if len(loaded) + 1 > _MAX_TRUSTED_FILES or total_bytes > _MAX_TRUSTED_BYTES:
                 raise SnapshotError("trusted base context exceeds its safety limit")
-            loaded[path] = {
-                "blob_sha": blob_sha.decode("ascii"),
-                "content": content,
-                "mode": mode.decode("ascii"),
-                "path": text_path,
-            }
-        if follows_imports:
+            loaded[path] = record
+        if follows_imports and "content" in loaded[path]:
             followed.add(path)
             text_path, content = loaded[path]["path"], loaded[path]["content"]
             imports = list(_imported_paths(text_path, content))
@@ -847,7 +849,7 @@ def _trusted_context(repo, base_sha, destination):
                     raise SnapshotError("trusted base instruction import contains a cycle")
                 pending.append((imported, depth + 1, chain + (imported,), True))
     files = sorted(loaded.values(), key=lambda entry: entry["path"])
-    document = {"base_sha": base_sha, "files": files, "version": 1}
+    document = {"base_sha": base_sha, "files": files, "version": 2}
     destination.write_text(
         json.dumps(
             document,
