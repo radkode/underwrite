@@ -116,7 +116,7 @@ LIVE_JS = """<script>
   const LOST_AFTER_MS = 10000;
   let liveClass = 'live starting', liveText = 'connecting';
   let between = false, lastPhase = null, done = false;
-  let armed = null, armTimer = null;
+  let armed = null;
   const pendingKey = 'underwrite.pending-action';
   let rev = null, known = new Set(), usable = false, connected = false, sessionId = null;
   let sending = false, pending = null;
@@ -124,42 +124,35 @@ LIVE_JS = """<script>
   let retryWhenIdle = false;
   let observedSeq = 0, awaitingSeq = null;
 
-  // Every resolution is a one-way door, not just Drop: the store lets accept and drop
-  // out of `flag` only, and refuses `decide` on a delivery beat, so nothing walks any
-  // of them back. They all ask once. Anything else the reviewer does answers no:
-  // another button, Escape, or three seconds of nothing.
+  // Only a second activation of the same unchanged decision can commit it.
   const ARMS = new Set(['accept', 'drop', 'decide']);
 
   function disarm() {
     if (!armed) return;
-    clearTimeout(armTimer);
+    armed.cancel.remove();
     armed.button.textContent = armed.label;
     armed.button.classList.remove('is-armed');
     // Only take back the prompt disarming makes untrue; a send message outranks it.
     const msg = armed.button.closest('.acts').querySelector('.act-msg');
     if (msg && msg.textContent === armed.message) msg.textContent = '';
     armed = null;
-    armTimer = null;
   }
 
-  // The label already names the effect, so the prompt is that verb again rather than
-  // a second vocabulary: Drop, Implement, Include, Record. Which beat goes in the
-  // message, not the button, so arming does not treble the button's width and shunt
-  // the rest of the row out from under the cursor that is about to click again.
   function arm(button, n) {
     disarm();
     const label = button.textContent;
-    const verb = label.split(' ')[0];
-    const which = n === 'walk' ? '' : ` item ${n}`;
-    armed = {
-      button,
-      label,
-      message: `click again to ${verb.toLowerCase()}${which} for good, or wait`,
-    };
-    button.textContent = `${verb}?`;
+    const cancel = document.createElement('button');
+    cancel.className = 'act';
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => { disarm(); button.focus(); };
+    const message = button.dataset.action === 'accept' && body.dataset.mode === 'review'
+      ? `Queue item ${n} for the GitHub review? You approve the complete review before posting.`
+      : `Confirm your decision for item ${n}. Once saved, this decision is final.`;
+    armed = { button, label, cancel, message };
+    button.textContent = 'Confirm ' + label.toLowerCase();
     button.classList.add('is-armed');
-    armTimer = setTimeout(disarm, 3000);
-    return armed.message;
+    button.after(cancel);
+    return message;
   }
 
   // A queued action disables the row, so the pill says why and how to get moving.
@@ -168,9 +161,12 @@ LIVE_JS = """<script>
   // stored, so it is not the reviewer's to repeat; a walk that failed or stopped still
   // needs telling, which is the one thing the page cannot do.
   const NOUNS = {
-    accept: 'decision', drop: 'decision', decide: 'decision', next: 'next item',
+    accept: 'decision', drop: 'decision', decide: 'decision',
   };
   function held(kind, headState) {
+    if (kind === 'next') return headState === 'applied'
+      ? 'Next item recorded. Waiting for the walk to continue.'
+      : 'Next item requested. Waiting for the walk to pick it up.';
     if (kind === 'question') {
       return headState === 'applied'
         ? 'the answer is recorded; waiting for the walk to acknowledge it'
@@ -333,9 +329,9 @@ LIVE_JS = """<script>
       'live ' + (done ? 'done' : listening ? phase : 'away'),
       queued
         ? held(state.head_kind, state.head_state)
-        : done || listening
-          ? (status.text || phase)
-          : 'no walk is listening; a call made now is saved for when one returns'
+        : done ? ('Walk complete. ' + (status.text || '')).trim()
+        : listening ? 'Waiting for you. ' + (status.text || 'Choose an action.')
+        : 'No walk is listening for input. ' + (status.text ? 'Last update: ' + status.text : 'Your next action will be saved.')
     );
     between = queued && NAVIGATION.has(state.head_kind) && state.head_state === 'produced';
     paintStage();
@@ -417,6 +413,7 @@ LIVE_JS = """<script>
     remember(payload);
     sending = true;
     enable(false);
+    if (payload.action === 'next') paintLive('live working', 'Requesting the next item…');
     showMessage(payload, 'sending');
     let rejected = false;
     try {
@@ -434,11 +431,15 @@ LIVE_JS = """<script>
       const receipt = await sent.json();
       awaitingSeq = Number.isInteger(receipt.seq) && receipt.seq > observedSeq
         ? receipt.seq : null;
+      if (payload.action === 'next' && awaitingSeq !== null) {
+        paintLive('live working', held('next', 'produced'));
+      }
       remember(null);
       if (row !== undefined) keepDraft(row, '');
       if (row !== undefined && payload.action === 'drop') keepDraft(row + '/why', '');
       showMessage(payload, payload.action === 'next' ? owedNote() : '');
     } catch (err) {
+      if (payload.action === 'next' && connected) paintLive('live', 'Next item request needs attention.');
       showMessage(
         payload,
         rejected || (pending && pending.id === payload.id)
@@ -536,6 +537,7 @@ LIVE_JS = """<script>
   document.addEventListener('input', event => {
     const target = event.target;
     if (target && target.classList && target.classList.contains('note')) {
+      disarm();
       keepDraft(target.closest('.acts').dataset.acts, target.value);
     }
   });
@@ -584,6 +586,7 @@ LIVE_JS = """<script>
   };
   stream.onerror = () => {
     connected = false;
+    disarm();
     resumedPending = false;
     // Every retry errors again, so the lost message has to survive the next repaint.
     paintLive('live down', lost ? LOST : 'reconnecting');
@@ -821,9 +824,10 @@ def delivery_html(beat, mode, replacement=False, untrusted_pr=False):
             "review": "Included, review pending",
             "report": "Report inclusion pending",
         }[mode]
+        detail = "You will preview and approve the review before it is posted." if mode == "review" else ""
         return (
             '<div class="call delivery pending">'
-            f'<span class="lbl">{label}</span></div>'
+            f'<span class="lbl">{label}</span>{detail}</div>'
         )
     if state != "failed":
         return ""
@@ -1181,6 +1185,11 @@ def beat_html(
         # The stage carries its own Next item so the whole decision happens in one row,
         # and says what the keys do, once, where the reviewer is acting.
         advance = keys = help = ""
+        if flag and not blocked and not decision_only and mode == "review":
+            help = (
+                "Include in review queues the finding and saves your words with this item. "
+                "You preview the GitHub comment before posting. Ask question sends your words to the walk. "
+            )
         if stage:
             advance = '<button class="act" data-action="next">Next item</button>'
             hints = [f"<kbd>Enter</kbd> {enter}"]
@@ -1189,11 +1198,12 @@ def beat_html(
             hints.append("<kbd>n</kbd> next item")
             keys = f'<span class="keys">{" · ".join(hints)}</span>'
             if flag:
-                help = (
-                    '<span class="acts-help">Save note keeps your words on this item '
-                    'without deciding. Next item leaves this decision open and goes on '
-                    'to the next item.</span>'
+                help += (
+                    "Save note keeps your words on this item without deciding. "
+                    "Next item leaves this decision open and goes on to the next item."
                 )
+        if help:
+            help = f'<span class="acts-help">{help}</span>'
         others = (
             '<span class="acts-else">'
             '<button class="act" data-action="note">Save note</button>'
@@ -1397,25 +1407,30 @@ def assessment(session, beats, problems_by_n, validation_problems=(), walking=Fa
         left = sum(entry["state"] is None for entry in walk_entries(session, beats))
         if left:
             limits.append(f"{left} planned item{'s' if left != 1 else ''} not reviewed.")
-    unverified = sum(beat.get("state") == "unverified" for beat in beats)
-    if unverified:
-        limits.append(f"{unverified} item{'s' if unverified != 1 else ''} unverified.")
     if problems_by_n or validation_problems:
         limits.append("The report has validation problems; resolve them before relying on it.")
     if session.get("review_intents") or (
         session_mode(session) == "review" and any(
             beat.get("state") == "accepted"
-            and isinstance(beat.get("delivery"), dict)
-            and beat["delivery"].get("state") in ("pending", "failed")
+            and (not beat.get("landed") or (
+                isinstance(beat.get("delivery"), dict)
+                and beat["delivery"].get("state") in ("pending", "failed")
+            ))
             for beat in beats
         )
     ):
         limits.append("A review delivery is still outstanding. Resolve the outstanding GitHub reviews.")
     owed = sum(beat.get("state") == "flag" for beat in beats)
-    if limits:
+    unverified = sum(beat.get("state") == "unverified" for beat in beats)
+    posted = session_mode(session) == "review" and any(
+        beat.get("state") == "accepted" and beat.get("landed") for beat in beats
+    )
+    if limits or (unverified and not posted):
         label = "Provisional recommendation"
     else:
         label = "Recommendation" if owed or walking else "Final recommendation"
+    if unverified:
+        limits.append(f"{unverified} item{'s' if unverified != 1 else ''} unverified.")
     if execution_mode(session) == "no_exec":
         attested = sum(
             beat.get("proof_kind") == "attested"
@@ -1448,7 +1463,7 @@ NEXT_STEP = {
 
 def assessment_html(
     session, beats, problems_by_n, validation_problems=(),
-    replacement=False, untrusted_pr=False, walking=False,
+    replacement=False, untrusted_pr=False, walking=False, posted_links=(),
 ):
     label, text, limits, owed = assessment(
         session, beats, problems_by_n, validation_problems, walking,
@@ -1467,6 +1482,8 @@ def assessment_html(
             if blocked else NEXT_STEP[mode]
         )
         waiting = f'<ul class="asks">{asks}</ul><p class="next-step">{step}</p>'
+    elif label == "Final recommendation" and any(b.get("state") == "unverified" for b in beats):
+        waiting = '<p class="next-step">The walk is complete. Read the unverified items before deciding whether to merge.</p>'
     elif label == "Final recommendation":
         waiting = '<p class="next-step">The review is complete. Nothing is waiting on you.</p>'
     else:
@@ -1475,6 +1492,8 @@ def assessment_html(
         '<section class="assessment" aria-label="Review recommendation">'
         f'<h2>{label}</h2><p class="recommendation">{md(text)}</p>'
         f'<p class="decisions-owed">{owed} decision{"s" if owed != 1 else ""} owed</p>'
+        + "".join(f'<p class="next-step"><a href="{attr(url)}" target="_blank" '
+                  'rel="noreferrer noopener">View posted review on GitHub</a></p>' for url in posted_links)
         + waiting
         + "".join(f'<p class="qualification">{md(limit)}</p>' for limit in limits)
         + (f'<h3>What this change is</h3><p class="change">{md(change)}</p>' if change else "")
@@ -1525,9 +1544,30 @@ def review_intents_html(session):
     )
 
 
+def posted_review_links(session, beats, is_stored):
+    identity = frozen_identity(session)
+    if session_mode(session) != "review" or not is_stored or not identity:
+        return []
+    number = session.get("number") or identity.get("number")
+    repo = linked_repo(identity, session.get("repo") or identity.get("repo"), number, is_stored)
+    if not repo:
+        return []
+    prefix = f"https://github.com/{repo}/pull/{number}#pullrequestreview-"
+    candidates = [beat.get("landed") for beat in beats if beat.get("state") == "accepted"]
+    candidates.extend(
+        entry.get("where") for entry in session.get("lands") or []
+        if isinstance(entry, dict) and entry.get("state") == "landed"
+    )
+    links = []
+    for url in candidates:
+        if isinstance(url, str) and re.fullmatch(re.escape(prefix) + r"[1-9][0-9]*", url) and url not in links:
+            links.append(url)
+    return links
+
+
 def body_html(
     session, beats, problems_by_n, live=False, phase=None, paths=(),
-    validation_problems=(),
+    validation_problems=(), is_stored=False,
 ):
     """Everything below the masthead. This is what /fragment re-serves on a change."""
     mode = session_mode(session)
@@ -1552,7 +1592,7 @@ def body_html(
             current = max(numbered, key=lambda b: b["n"], default=None)
     parts = [assessment_html(
         session, beats, problems_by_n, validation_problems, replacement, untrusted_pr,
-        walking=live and phase != "done",
+        walking=live and phase != "done", posted_links=posted_review_links(session, beats, is_stored),
     )]
     if live:
         parts.append(bar_html(session, beats, current, phase))
@@ -1747,10 +1787,10 @@ def render(
         f'{md(session.get("title", ""))}</h1>'
     )
     parts.append("</header>")
-    parts.append('<div id="live-body">')
+    parts.append(f'<div id="live-body" data-mode="{session_mode(session)}">')
     parts.append(body_html(
         session, beats, problems_by_n, live, phase, paths,
-        validation_problems=validation_problems,
+        validation_problems=validation_problems, is_stored=is_stored,
     ))
     parts.append("</div>")
 

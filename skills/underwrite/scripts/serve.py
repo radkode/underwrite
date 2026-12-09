@@ -411,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                     rr().body_html(
                         session, beats, problems, True,
                         phase=self.session.status.get("phase"),
-                        paths=self.session.paths,
+                        paths=self.session.paths, is_stored=self.session.stored,
                         validation_problems=all_problems,
                     ),
                     "text/html",

@@ -1277,6 +1277,23 @@ class ReviewRecommendation(unittest.TestCase):
         ended = rr.render(self.session(), [beat(n=1), beat(n=2)], "", {}, live=True, phase="done")
         self.assertIn("<h2>Final recommendation</h2>", ended)
 
+    def test_posted_review_and_remaining_human_verification_are_distinct(self):
+        target = pr_target(state="open")
+        url = "https://github.com/acme/widget/pull/42#pullrequestreview-19"
+        session = self.session(target=target, audience={"mode": "review"},
+                               lands=[{"state": "landed", "where": url}])
+        beats = [beat(state="accepted", landed=url), beat(n=2, state="unverified")]
+        summary = rr.render(session, beats, "", {}, is_stored=True).split("</section>")[0]
+        self.assertIn("Final recommendation", summary)
+        self.assertIn("Read the unverified items", summary)
+        self.assertEqual(summary.count(f'href="{url}"'), 1)
+        self.assertNotIn("Nothing is waiting on you", summary)
+        self.assertEqual(rr.posted_review_links(session, [], True), [url])
+        self.assertEqual(rr.posted_review_links(session, beats, False), [])
+        for artifact in (url.replace("/42#", "/43#"), url + "?continue=elsewhere", "javascript:void(0)"):
+            self.assertEqual(rr.posted_review_links(dict(session, lands=[]),
+                             [beat(state="accepted", landed=artifact)], True), [])
+
     def test_a_blocked_session_does_not_promise_the_blocked_action(self):
         page = rr.render(self.session(target={"kind": "github_pr", "repo": "a/b", "number": 1}),
                          [self.flag()], "", {})
@@ -3000,7 +3017,7 @@ class RenderCli(unittest.TestCase):
         self.assertIn("open the new URL it gives you", page)
         self.assertIn("clearTimeout(lostTimer)", page)
         # a resolution is one-way, and the confirm says so
-        self.assertIn("for good, or wait", page)
+        self.assertIn("Once saved, this decision is final.", page)
         # a typed note outlives a reload, and a sent one does not come back
         self.assertIn("sessionStorage.setItem(draftKey", page)
         self.assertIn("if (row !== undefined) keepDraft(row, '')", page)
