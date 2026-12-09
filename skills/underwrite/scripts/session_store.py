@@ -25,6 +25,7 @@ HERE = str(Path(__file__).resolve().parent)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from governing_paths import metadata_only  # noqa: E402
 from diff_lines import anchor_line, diff_paths, parse_diff, untouched_anchor  # noqa: E402
 
 
@@ -1875,8 +1876,8 @@ class SessionStore:
             raise StoreError("trusted context must contain an object")
         if set(context) != {"version", "base_sha", "files"}:
             raise StoreError("trusted context has an unsupported shape")
-        if type(context["version"]) is not int or context["version"] != 1:
-            raise StoreError("trusted context version must be 1")
+        if type(context["version"]) is not int or context["version"] not in (1, 2):
+            raise StoreError("trusted context version must be 1 or 2")
         if context["base_sha"] != target["base_sha"]:
             raise StoreError("trusted context base_sha does not match the frozen target")
         files = context["files"]
@@ -1884,16 +1885,17 @@ class SessionStore:
             raise StoreError("trusted context files must be an array")
         paths = []
         for index, entry in enumerate(files):
-            if not isinstance(entry, dict) or set(entry) != {
-                "path",
-                "mode",
-                "blob_sha",
-                "content",
-            }:
-                raise StoreError(
-                    f"trusted context file {index} has an unsupported shape"
-                )
-            path = entry["path"]
+            if not isinstance(entry, dict):
+                raise StoreError(f"trusted context file {index} must be an object")
+            path = entry.get("path")
+            omit_content = (
+                context["version"] == 2 and isinstance(path, str) and metadata_only(path)
+            )
+            fields = {"path", "mode", "blob_sha"}
+            if not omit_content:
+                fields.add("content")
+            if set(entry) != fields:
+                raise StoreError(f"trusted context file {index} has an unsupported shape")
             parts = path.split("/") if isinstance(path, str) else []
             if (
                 not isinstance(path, str)
@@ -1917,6 +1919,9 @@ class SessionStore:
                 entry["blob_sha"]
             ):
                 raise StoreError(f"trusted context file {index} blob_sha is invalid")
+            paths.append(path)
+            if "content" not in entry:
+                continue
             if not isinstance(entry["content"], str):
                 raise StoreError(f"trusted context file {index} content must be text")
             content = entry["content"].encode("utf-8")
@@ -1925,7 +1930,6 @@ class SessionStore:
                 raise StoreError(
                     f"trusted context file {index} content does not match blob_sha"
                 )
-            paths.append(path)
         if paths != sorted(paths) or len(paths) != len(set(paths)):
             raise StoreError("trusted context files must have unique sorted paths")
         canonical = (
