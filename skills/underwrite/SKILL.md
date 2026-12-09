@@ -599,6 +599,8 @@ complete resulting session object read through `get-session`, and `beats` contai
 new beat objects first presented by that move. Navigation cannot replace an existing
 beat; reviewer-owned state would otherwise be vulnerable to a stale snapshot.
 `cursor` remains the number of persisted beats; do not use it as the navigation position.
+If a new beat fails validation, correct it and retry `apply` with the same sequence.
+The reviewer's click is still queued. Run `ack` only after `apply` succeeds.
 
 **Answering a question.** A `question` action carries the reviewer's question in `note`.
 Read the beat and the available evidence, then apply an envelope containing only this

@@ -543,6 +543,14 @@ class ActionDeliveryContract(unittest.TestCase):
         self.assertNotIn("flat-file session", rule)
         self.assertIn("advances `current_beat` for a new beat", self.skill())
 
+    def test_refused_navigation_retries_the_queued_click_before_ack(self):
+        rule = " ".join(self.waiting_rule().split())
+        self.assertIn(
+            "If a new beat fails validation, correct it and retry `apply` with the same sequence. "
+            "The reviewer's click is still queued. Run `ack` only after `apply` succeeds.",
+            rule,
+        )
+
     def test_a_terminal_action_does_not_jump_the_queue(self):
         text = self.skill()
         self.assertIn("handle and acknowledge the older\nqueued action first", text)
