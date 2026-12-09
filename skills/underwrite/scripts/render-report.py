@@ -262,13 +262,35 @@ LIVE_JS = """<script>
   const beatIds = () => new Set([...document.querySelectorAll('.beat')].map(d => d.dataset.n));
   const openIds = () => new Set([...document.querySelectorAll('.beat[open]')].map(d => d.dataset.n));
 
-  const rowKey = value => value.n === null ? 'walk' : String(value.n);
+  const rowKey = value => value.draftRow ?? (value.n === null ? 'walk' : String(value.n));
   const sameAction = (left, right) => left.session_id === right.session_id
     && left.n === right.n
     && left.action === right.action && left.note === right.note
     && (left.reason || '') === (right.reason || '');
   const actionRow = value => [...document.querySelectorAll('.acts')]
     .find(row => row.dataset.acts === rowKey(value));
+
+  function editDraft(key, words) {
+    if (pending && key === rowKey(pending) && !pending.draftEdited) {
+      remember({ ...pending, draftEdited: true });
+    }
+    keepDraft(key, words);
+  }
+
+  function confirmSubmission(value) {
+    if (!pending || pending.id !== value.id || pending.session_id !== sessionId) return;
+    const key = rowKey(pending);
+    const note = actionRow(pending)?.querySelector('.note');
+    const drafts = storedDrafts();
+    if (!pending.draftEdited) {
+      if (note && note.value.trim() === pending.note) note.value = '';
+      if (drafts[key]?.trim() === pending.note) keepDraft(key, '');
+    }
+    if (pending.action === 'drop' && drafts[key + '/why'] === pending.reason) {
+      keepDraft(key + '/why', '');
+    }
+    remember(null);
+  }
 
   function showMessage(value, text) {
     const row = actionRow(value);
@@ -280,7 +302,7 @@ LIVE_JS = """<script>
     if (!pending || pending.session_id !== sessionId) return;
     const row = actionRow(pending);
     const note = row && row.querySelector('.note');
-    if (note) note.value = pending.note || '';
+    if (note && !note.value && !pending.draftEdited) note.value = pending.note || '';
     showMessage(pending, 'retry pending ' + pending.action);
   }
 
@@ -313,9 +335,7 @@ LIVE_JS = """<script>
     observedSeq = state.seq;
     if (awaitingSeq !== null && observedSeq >= awaitingSeq) awaitingSeq = null;
     if (pending && state.head_id === pending.id) {
-      keepDraft(rowKey(pending), '');
-      if (pending.action === 'drop') keepDraft(rowKey(pending) + '/why', '');
-      remember(null);
+      confirmSubmission(pending);
     }
     // Done outranks away: a finished walk is not an unattended one, and its last
     // word stays on the page. Beat controls stay open, since Phase 4 has the
@@ -407,14 +427,15 @@ LIVE_JS = """<script>
       });
   }
 
-  async function sendAction(payload, row) {
+  async function sendAction(submission) {
+    const { draftRow, draftEdited, ...payload } = submission;
     if (sending || !connected || !usable || awaitingSeq !== null
         || payload.session_id !== sessionId) return false;
-    remember(payload);
+    remember(submission);
     sending = true;
     enable(false);
     if (payload.action === 'next') paintLive('live working', 'Requesting the next item…');
-    showMessage(payload, 'sending');
+    showMessage(submission, 'sending');
     let rejected = false;
     try {
       const sent = await fetch('./act', {
@@ -434,14 +455,12 @@ LIVE_JS = """<script>
       if (payload.action === 'next' && awaitingSeq !== null) {
         paintLive('live working', held('next', 'produced'));
       }
-      remember(null);
-      if (row !== undefined) keepDraft(row, '');
-      if (row !== undefined && payload.action === 'drop') keepDraft(row + '/why', '');
-      showMessage(payload, payload.action === 'next' ? owedNote() : '');
+      confirmSubmission(submission);
+      showMessage(submission, payload.action === 'next' ? owedNote() : '');
     } catch (err) {
       if (payload.action === 'next' && connected) paintLive('live', 'Next item request needs attention.');
       showMessage(
-        payload,
+        submission,
         rejected || (pending && pending.id === payload.id)
           ? 'not sent, ' + err.message : 'saved'
       );
@@ -508,6 +527,7 @@ LIVE_JS = """<script>
     }
     const fresh = {
       id: crypto.randomUUID(),
+      draftRow: n,
       session_id: sessionId,
       n: n === 'walk' || button.dataset.action === 'next' ? null : +n,
       action: button.dataset.action,
@@ -515,11 +535,10 @@ LIVE_JS = """<script>
     };
     if (fresh.action === 'drop') fresh.reason = reasonOf(row);
     if (pending && !sameAction(pending, fresh)) {
-      msg.textContent = 'retry the saved ' + pending.action + ' first';
-      restorePending();
+      msg.textContent = 'Reload to retry the saved ' + pending.action + ' first. Your draft stays here.';
       return;
     }
-    await sendAction(pending || fresh, n);
+    await sendAction(pending || fresh);
   }
 
   function quotedPrefix(row, value) {
@@ -536,7 +555,7 @@ LIVE_JS = """<script>
     const previous = quotedPrefix(row, note.value);
     const words = note.value.slice(previous.length) || 'What does this line do?';
     note.value = button.dataset.quote + words;
-    keepDraft(row.dataset.acts, note.value);
+    editDraft(row.dataset.acts, note.value);
     row.querySelector('.act-msg').textContent = 'Edit your question, then press Enter or Ask question.';
     note.focus();
     note.setSelectionRange(button.dataset.quote.length, note.value.length);
@@ -559,7 +578,7 @@ LIVE_JS = """<script>
     const target = event.target;
     if (target && target.classList && target.classList.contains('note')) {
       disarm();
-      keepDraft(target.closest('.acts').dataset.acts, target.value);
+      editDraft(target.closest('.acts').dataset.acts, target.value);
     }
   });
 
