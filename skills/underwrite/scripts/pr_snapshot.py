@@ -580,7 +580,7 @@ def _listing(paths):
 
 
 def check_base_checkout(repo_root, base_sha, repo, number):
-    hint = f"start a fresh review from your terminal: underwrite https://github.com/{repo}/pull/{number}"
+    hint = f"start a fresh review at the exact base: underwrite https://github.com/{repo}/pull/{number}"
     requested = Path(repo_root).expanduser().resolve()
     try:
         top = Path(
