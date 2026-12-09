@@ -7,6 +7,7 @@ import io
 import json
 import os
 import runpy
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -1068,11 +1069,12 @@ class ControllerRefusals(SnapshotCase):
         return str(caught.exception)
 
     def proceed(self, message, controller=None):
-        self.assertTrue(message.endswith("underwrite https://github.com/acme/widget/pull/7"))
+        command = shlex.split(message.split("start a fresh review at the exact base: ", 1)[1])
+        self.assertEqual(command, [str(self.launcher), "https://github.com/acme/widget/pull/7"])
         caller = controller or self.work
         before = self.git("-C", caller, "status", "--porcelain")
-        launcher = self.launcher
-        start = runpy.run_path(str(launcher))["start"]
+        launcher = Path(command[0])
+        cli = runpy.run_path(str(launcher))
         original = Path.cwd()
         self.addCleanup(os.chdir, original)
         os.chdir(caller)
@@ -1082,7 +1084,7 @@ class ControllerRefusals(SnapshotCase):
                  "-c", f"url.{self.remote}.insteadOf=https://github.com/acme/widget.git",
              ]), mock.patch("shutil.which", return_value="/usr/bin/claude"), \
              mock.patch("os.execl") as launch:
-            start("acme/widget", 7)
+            cli["start"](*cli["pull_request"](command[1]))
             fresh = Path.cwd()
             self.assertNotIn("GH_REPO", os.environ)
             launch.assert_called_once_with("/usr/bin/claude", "/usr/bin/claude",
@@ -1227,7 +1229,8 @@ class ControllerRefusals(SnapshotCase):
                 message = self.refusal()
 
                 self.assertIn(f': "{path}"; start a fresh review', message)
-                self.assertIn("underwrite https://github.com/acme/widget/pull/7", message)
+                self.assertEqual(shlex.split(message.split("exact base: ", 1)[1]),
+                                 [str(self.launcher), "https://github.com/acme/widget/pull/7"])
 
 
 class Guarding(SnapshotCase):

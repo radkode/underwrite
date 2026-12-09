@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -596,7 +597,9 @@ class TargetCommands(SessionCtlCase):
         moved = self.invoke("check-controller", self.root, self.repo)
         self.assertEqual(moved.returncode, 2)
         self.assertIn(f"not the frozen base {self.base}", moved.stderr)
-        self.assertIn("underwrite https://github.com/acme/widget/pull/7", moved.stderr)
+        launcher = Path(__file__).resolve().parents[1] / "scripts" / "underwrite"
+        command = shlex.split(moved.stderr.split("exact base: ", 1)[1])
+        self.assertEqual(command, [str(launcher), "https://github.com/acme/widget/pull/7"])
         subprocess.run(["git", "-C", str(self.repo), "checkout", "--detach", self.base],
                        check=True, capture_output=True)
         exact = self.invoke("check-controller", self.root, self.repo)

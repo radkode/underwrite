@@ -123,9 +123,10 @@ for, and everything you are worth is in what they did not.
 
 ## Phase 0: scope and ingest
 
-For a GitHub PR URL or `owner/repo#N`, direct the reviewer to run
-`underwrite <PR URL>` from their terminal. The launcher starts a fresh Claude
-session at the exact base and invokes this skill with the PR number.
+For a GitHub PR URL or `owner/repo#N`, give the reviewer a command to run in
+their terminal. Resolve `$S/../../scripts/underwrite` to its absolute path, then
+shell-quote the path and PR argument. The launcher starts a fresh Claude session
+at the exact base and invokes this skill with the PR number.
 
 Resolve the target from the argument: a number is a PR, a name is a branch
 (`git diff main...<branch>`), empty means the working tree (`git diff HEAD` when `HEAD`
@@ -145,7 +146,7 @@ skill began, and a later trusted-context manifest cannot undo that exposure.
 A controller at the wrong revision (including a clean `main` that only lags the base), or
 with any local change (staged, modified, deleted, untracked, or an ignored governing file
 that `git status` hides), is refused with the offending SHA or paths and a terminal
-launcher command. Relay that command so the reviewer starts a fresh session.
+launcher command. Relay the printed command verbatim so the reviewer starts a fresh session.
 
 Check for an existing session first at `$R`. For a PR session, verify its frozen target
 and the controller checkout before offering to resume:

@@ -580,7 +580,9 @@ def _listing(paths):
 
 
 def check_base_checkout(repo_root, base_sha, repo, number):
-    hint = f"start a fresh review at the exact base: underwrite https://github.com/{repo}/pull/{number}"
+    launcher = Path(__file__).resolve().parents[3] / "scripts" / "underwrite"
+    command = shlex.join([str(launcher), f"https://github.com/{repo}/pull/{number}"])
+    hint = f"start a fresh review at the exact base: {command}"
     requested = Path(repo_root).expanduser().resolve()
     try:
         top = Path(
