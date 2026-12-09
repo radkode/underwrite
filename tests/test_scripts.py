@@ -3056,7 +3056,10 @@ class RenderCli(unittest.TestCase):
         self.assertIn("Once saved, this decision is final.", page)
         # a typed note outlives a reload, and a sent one does not come back
         self.assertIn("sessionStorage.setItem(draftKey", page)
-        self.assertIn("if (row !== undefined) keepDraft(row, '')", page)
+        self.assertIn("if (note && note.value.trim() === pending.note) note.value = ''", page)
+        self.assertIn("if (drafts[key]?.trim() === pending.note) keepDraft(key, '')", page)
+        self.assertIn("confirmSubmission(submission)", page)
+        self.assertIn("confirmSubmission(pending)", page)
         self.assertLess(page.index("restoreDrafts();"), page.index("restorePending();\n"))
 
     def test_live_first_sync_and_content_swaps_preserve_drafts(self):

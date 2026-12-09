@@ -233,6 +233,8 @@ identifies a removed line in the original revision of the diff. **Quote** number
 count the displayed rows when the source line cannot be verified. Select a line in
 the live walk to draft a question. Edit the words and press Enter or **Ask question**.
 The question and its answer stay beside the quote in the saved report.
+Once the walk records your words, it clears the submitted text from that item's input.
+A failed submission keeps the draft, and a retry preserves edits you made afterward.
 The keys do what the row under the beat says: Enter saves a note, or records a decision
 when the note is the decision; ⌘Enter or Ctrl+Enter fires the row's primary action; `n`
 is Next item and `f` goes to the first open flag.
