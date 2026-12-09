@@ -228,6 +228,11 @@ Above it sits what the walk covered against what it planned, with any beat it ne
 reached named and the risky ones marked read carefully, because a review that stopped at
 6 of 9 should not read like one that finished.
 The final render stays on your machine unless you agree to publish it, as **Finish** says.
+In a quoted change, **Head** identifies a line in the reviewed revision and **Before**
+identifies a removed line in the original revision of the diff. **Quote** numbers
+count the displayed rows when the source line cannot be verified. Select a line in
+the live walk to draft a question. Edit the words and press Enter or **Ask question**.
+The question and its answer stay beside the quote in the saved report.
 The keys do what the row under the beat says: Enter saves a note, or records a decision
 when the note is the decision; ⌘Enter or Ctrl+Enter fires the row's primary action; `n`
 is Next item and `f` goes to the first open flag.

@@ -1461,6 +1461,42 @@ class TheBeatCard(unittest.TestCase):
         self.assertLess(html.index("<dt class=\"what\">"), html.index('class="diff"'))
         self.assertIn('<dl class="slots fix-row"><dt class="fix">fix</dt>', html)
 
+    def test_quoted_lines_keep_their_revision_and_question_after_a_rename(self):
+        patch = (b"--- a/old.py\n+++ b/new.py\n@@ -20,2 +7,3 @@\n"
+                 b"-return 1\n+return 2\n+return 3\n tail\n")
+        sources = rr.quote_sources(patch)
+        question = {"question": "old.py:20 (before): Why was this removed?", "state": "acked",
+                    "answer": "The old default changed.", "evidence": "The frozen diff."}
+        item = self.flag(where="new.py:7", diff=["-return 1", "+return 2", " tail"],
+                         questions=[question])
+        for live in (False, True):
+            page = rr.render({"repo": "r"}, [item], "", {}, live=live, sources=sources)
+            self.assertIn('class="quote-path">new.py</code>', page)
+            self.assertIn("old.py · Before 20", page)
+            self.assertIn("Head 7", page)
+            self.assertIn("Head 9", page)
+            self.assertIn('class="tok-keyword">return</span>', page)
+            self.assertEqual(page.count("The old default changed."), 1)
+            self.assertLess(page.index("Before 20"), page.index("The old default changed."))
+            self.assertLess(page.index("The old default changed."), page.index("Head 7"))
+            self.assertEqual('data-quote="new.py:7 (head): "' in page, live)
+
+    def test_ambiguous_and_unmatched_quotes_never_inherit_the_finding_line(self):
+        sources = rr.quote_sources(b"--- a/app.py\n+++ b/app.py\n@@ -0,0 +9,2 @@\n+x\n+x\n")
+        item = self.flag(where="app.py:9", diff=["+x", "+<other>"])
+        page = rr.render({"repo": "r"}, [item], "", {}, live=True, sources=sources)
+        self.assertIn('>Quote 1</span>', page)
+        self.assertIn('>Quote 2</span>', page)
+        self.assertIn('+&lt;other&gt;', page)
+        self.assertNotIn('data-quote="app.py:9', page)
+        self.assertIn("exact source line could not be verified", page)
+
+    def test_trailing_space_path_cannot_supply_another_files_line(self):
+        sources = rr.quote_sources(b"--- a/name \t\n+++ b/name \t\n@@ -0,0 +9 @@\n+wrong\n"
+                                   b"--- a/name\n+++ b/name\n@@ -0,0 +1 @@\n+right\n")
+        self.assertEqual(sources["name"], {"+right": ("name", "head", 1)})
+        self.assertEqual(sources["name "], {"+wrong": ("name ", "head", 9)})
+
     def test_an_accepted_finding_says_what_it_became(self):
         review = {"repo": "r", "audience": {"mode": "review"}}
         posted = self.flag(state="accepted", landed="https://x/pull/1#r1")

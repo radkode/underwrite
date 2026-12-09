@@ -1093,6 +1093,27 @@ class ReviewRequests(Served):
         self.assertEqual(status, 200)
         self.assertIn('data-action="accept">Include in review</button>', page)
 
+    def test_line_question_survives_fragment_and_saved_report(self):
+        self.session.store.put_beat(dict(FLAG, diff=["-was", "+now"]))
+        status, page = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn('data-quote="a.py:1 (before): "', page)
+        question = "a.py:1 (head): Why change the default?"
+        status, body = self.post("/act", {"n": 1, "action": "question", "note": question})
+        self.assertEqual(status, 200, body)
+        seq = json.loads(body)["seq"]
+        self.session.store.apply(seq, {"kind": "question", "answer": "The old value expired.",
+                                       "evidence": "Read the frozen head."})
+        self.session.ack(seq)
+        self.session.snapshot_page()
+        live = self.get("/fragment")[1]
+        saved = (self.root / serve.PARTIAL_PAGE).read_text()
+        for html in (live, saved):
+            self.assertEqual(html.count(question), 1)
+            self.assertLess(html.index("Head 1"), html.index(question))
+            self.assertLess(html.index("The old value expired."), html.index('<dt class="fix">'))
+        self.assertNotIn("data-quote=", saved)
+
 
 class ReportRequests(Served):
     def session_document(self):

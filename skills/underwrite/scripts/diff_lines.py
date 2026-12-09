@@ -34,7 +34,7 @@ def unquote_git_path(raw, strict_utf8=False):
         while index < len(inner):
             ch = inner[index]
             if ch != "\\":
-                raw_bytes.extend(ch.encode("utf-8"))
+                raw_bytes.extend(ch.encode("utf-8", "surrogateescape"))
                 index += 1
                 continue
             index += 1
@@ -67,13 +67,14 @@ def unquote_git_path(raw, strict_utf8=False):
     return text
 
 
-def clean_path(raw):
-    p = raw.split("\t")[0].strip()
+def clean_path(raw, strict_utf8=False):
+    p = raw.split("\t", 1)[0]
     if p.startswith('"') and p.endswith('"'):
         # Git quotes a non-ASCII path as octal escapes of its UTF-8 bytes, so the
         # escapes have to become bytes again before decoding.
-        unquoted = unquote_git_path(p)
-        p = p[1:-1] if unquoted is None else unquoted
+        p = unquote_git_path(p, strict_utf8)
+        if p is None:
+            return None
     return p[2:] if p[:2] in ("a/", "b/") else p
 
 
@@ -227,16 +228,9 @@ def diff_paths(data):
     return sorted(paths)
 
 
-def parse_diff(text):
-    """Return {path: {"LEFT": {old lines}, "RIGHT": {new lines}, "hunks": [hunk]}}.
-
-    A hunk is {"LEFT": set, "RIGHT": set, "pos": {(side, line): index}}. The flat sets
-    answer "is this line in the diff"; the hunks answer the two questions GitHub asks
-    of a multi-line comment and rejects the whole review over, which a flat set cannot:
-    are both ends in the same hunk, and does the start really come first.
-    """
-    files, path, was = {}, None, None
-    hunk = None
+def diff_rows(text, strict_paths=False):
+    """Yield file and hunk boundaries and the old/new coordinates of each patch row."""
+    path = was = None
     old_ln = new_ln = rem_old = rem_new = 0
 
     # Only \n ends a diff line. splitlines() also breaks on \r, \v, \f, \x1c-\x1e,
@@ -254,14 +248,13 @@ def parse_diff(text):
                 continue
             tag = line[:1]
             if tag == " " or line == "":
-                mark(files[path], hunk, "LEFT", old_ln, line[1:])
-                mark(files[path], hunk, "RIGHT", new_ln, line[1:])
+                yield " ", was, path, old_ln, new_ln, line[1:]
                 old_ln, new_ln, rem_old, rem_new = old_ln + 1, new_ln + 1, rem_old - 1, rem_new - 1
             elif tag == "+":
-                mark(files[path], hunk, "RIGHT", new_ln, line[1:])
+                yield "+", was, path, None, new_ln, line[1:]
                 new_ln, rem_new = new_ln + 1, rem_new - 1
             elif tag == "-":
-                mark(files[path], hunk, "LEFT", old_ln, line[1:])
+                yield "-", was, path, old_ln, None, line[1:]
                 old_ln, rem_old = old_ln + 1, rem_old - 1
             else:
                 rem_old = rem_new = 0  # malformed hunk, resync on the next header
@@ -272,23 +265,55 @@ def parse_diff(text):
             old_ln, new_ln = int(m.group(1)), int(m.group(3))
             rem_old = int(m.group(2) or 1)
             rem_new = int(m.group(4) or 1)
-            hunk = {"LEFT": set(), "RIGHT": set(), "pos": {}}
-            files[path]["hunks"].append(hunk)
+            yield "hunk", was, path, None, None, ""
         elif line.startswith("diff --git "):
             path = was = None  # so a later /dev/null cannot inherit a stale path
         elif line.startswith("--- "):
-            target = line[4:].strip()
-            was = None if target == "/dev/null" else clean_path(target)
+            target = line[4:].split("\t", 1)[0]
+            was = None if target == "/dev/null" else clean_path(target, strict_paths)
         elif line.startswith("+++ "):
-            target = line[4:].strip()
+            target = line[4:].split("\t", 1)[0]
             # A deleted file has no new path, and GitHub anchors its comments on the
             # old one. Skipping it left deletions, the tier walked last precisely
             # because it carries the most risk, with nowhere to hang a comment.
-            path = was if target == "/dev/null" else clean_path(target)
+            path = was if target == "/dev/null" else clean_path(target, strict_paths)
             if path:
-                files.setdefault(path, {"LEFT": set(), "RIGHT": set(), "hunks": [], "text": {}})
+                yield "file", was, path, None, None, ""
 
+
+def parse_diff(text):
+    """Index anchorable lines and their order within each hunk for GitHub reviews."""
+    files = {}
+    for kind, _old_path, path, old, new, content in diff_rows(text):
+        if kind == "file":
+            entry = files.setdefault(path, {"LEFT": set(), "RIGHT": set(), "hunks": [], "text": {}})
+        elif kind == "hunk":
+            hunk = {"LEFT": set(), "RIGHT": set(), "pos": {}}
+            entry["hunks"].append(hunk)
+        else:
+            if old is not None:
+                mark(entry, hunk, "LEFT", old, content)
+            if new is not None:
+                mark(entry, hunk, "RIGHT", new, content)
     return files
+
+
+def quote_sources(data):
+    """Map exact quoted rows to a unique source coordinate within each frozen path."""
+    sources = {path: {} for path in diff_paths(data)}
+    text = data.decode("utf-8", "surrogateescape")
+    for kind, old_path, path, old, new, content in diff_rows(text, strict_paths=True):
+        if kind not in (" ", "+", "-"):
+            continue
+        location = (old_path, "before", old) if new is None else (path, "head", new)
+        if location[0] not in sources:
+            continue
+        for name in {path, location[0]}:
+            if name in sources:
+                rows = sources[name]
+                key = kind + content
+                rows[key] = None if key in rows else location
+    return sources
 
 
 def mark(entry, hunk, side, line, text=""):

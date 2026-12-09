@@ -536,15 +536,41 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
   text-transform: uppercase;
   color: var(--ink-3);
 }
-.diff pre {
+.quote-path {
+  display: block;
+  padding: 3px 14px 8px;
+  overflow-wrap: anywhere;
+}
+.quote-help {
   margin: 0;
-  padding: 11px 0;
+  padding: 6px 14px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.diff .l {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 2px 14px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.65;
-  min-width: max-content;
 }
-.diff .l { display: block; padding: 0 14px; }
+.diff .l code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.quote-gutter { flex: 0 0 8ch; color: var(--ink-2); overflow-wrap: anywhere; }
+.quote-ask {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.quote-ask .quote-gutter { color: var(--accepted); text-decoration: underline; text-underline-offset: 3px; }
+.quote-ask:hover .quote-gutter { color: var(--ink); }
+.quote-ask:focus-visible { outline: 2px solid var(--accepted); outline-offset: -2px; }
+.quote-ask:disabled { opacity: .65; cursor: default; }
+.diff .tok-keyword { color: var(--accepted); font-weight: 600; }
+.diff .tok-string { color: var(--clean); }
+.diff .tok-comment { color: var(--ink-2); font-style: italic; }
 .diff .l.add { background: var(--add-bg); color: var(--add-ink); }
 .diff .l.del { background: var(--del-bg); color: var(--del-ink); }
 .diff .l.ctx { color: var(--ink-3); }
