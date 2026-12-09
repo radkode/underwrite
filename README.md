@@ -214,8 +214,8 @@ is Next item and `f` goes to the first open flag.
 Resolving a beat asks twice, because none of it can be walked back: the store lets accept
 and drop out of an open flag only, and refuses to re-decide a beat that carries a delivery.
 So Implement, Include, Record decision and Drop all arm on the first click and send on the
-second, with the prompt naming which beat. Anything else answers no, including three
-seconds of nothing. Save note and Next item go straight through.
+second. The confirmation names the item and stays visible while you decide. Cancel or
+Escape dismisses it. Save note and Next item go straight through.
 Drop also asks which kind of miss it was, wrong, intentional, not worth it or pre-existing,
 as a chip beside the button and in your own words, so a later session can count what the
 walk got wrong.
