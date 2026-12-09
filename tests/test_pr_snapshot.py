@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 import shlex
 import shutil
 import sqlite3
@@ -1031,6 +1032,29 @@ class Capturing(SnapshotCase):
 
 
 class ControllerRefusals(SnapshotCase):
+    launcher = SCRIPTS.parents[2] / "scripts" / "underwrite"
+
+    def test_launcher_accepts_github_links_and_qualified_numbers(self):
+        parse = runpy.run_path(str(self.launcher))["pull_request"]
+        for arg in ("acme/widget#7", "https://github.com/acme/widget/pull/7/"):
+            self.assertEqual(parse(arg), ("acme/widget", 7))
+        for arg in ("7", "acme/widget#0", "acme/..#7", "https://example.org/acme/widget/pull/7"):
+            done = subprocess.run([str(self.launcher), arg], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("OWNER/REPO#N", done.stderr)
+
+    def test_launcher_refuses_a_different_target_and_discards_the_partial_checkout(self):
+        start = runpy.run_path(str(self.launcher))["start"]
+        self.addCleanup(os.chdir, Path.cwd())
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}), \
+             mock.patch.object(pr_snapshot, "load_pr", return_value=self.metadata(number=8)), \
+             mock.patch("shutil.which", return_value="/usr/bin/claude"), \
+             mock.patch("os.execl") as launch:
+            with self.assertRaisesRegex(pr_snapshot.SnapshotError, "different pull request"):
+                start("acme/widget", 7)
+        launch.assert_not_called()
+        self.assertEqual(list((self.root / ".claude" / "underwrite-controllers").iterdir()), [])
+
     def refusal(self, error=pr_snapshot.SnapshotError, controller=None):
         metadata = self.metadata()
         with self.assertRaises(error) as caught:
@@ -1045,16 +1069,33 @@ class ControllerRefusals(SnapshotCase):
         return str(caught.exception)
 
     def proceed(self, message, controller=None):
-        command = message.split("`")[1]
-        fresh = shlex.split(message.split("then restart the review from ", 1)[1])[0]
-        self.assertIn(
-            f"worktree add --detach {shlex.quote(fresh)} {self.base} && ", command
-        )
-        self.assertIn("-c core.hooksPath=/dev/null", command)
-        subprocess.run(command, shell=True, check=True, capture_output=True)
-        for refused in (controller or self.work, self.work):
+        command = shlex.split(message.split("start a fresh review at the exact base: ", 1)[1])
+        self.assertEqual(command, [str(self.launcher), "https://github.com/acme/widget/pull/7"])
+        caller = controller or self.work
+        before = self.git("-C", caller, "status", "--porcelain")
+        launcher = Path(command[0])
+        cli = runpy.run_path(str(launcher))
+        original = Path.cwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(caller)
+        with mock.patch.dict(os.environ, {"HOME": str(self.root), "GH_REPO": "wrong/repo"}), \
+             mock.patch.object(pr_snapshot, "load_pr", return_value=self.metadata()), \
+             mock.patch.object(pr_snapshot, "_credential_config", return_value=[
+                 "-c", f"url.{self.remote}.insteadOf=https://github.com/acme/widget.git",
+             ]), mock.patch("shutil.which", return_value="/usr/bin/claude"), \
+             mock.patch("os.execl") as launch:
+            cli["start"](*cli["pull_request"](command[1]))
+            fresh = Path.cwd()
+            self.assertNotIn("GH_REPO", os.environ)
+            launch.assert_called_once_with("/usr/bin/claude", "/usr/bin/claude",
+                                          "--plugin-dir", str(launcher.parents[1]),
+                                          "/underwrite:underwrite 7")
+        os.chdir(original)
+        self.assertEqual(fresh.parent.name, ".worktrees")
+        self.assertEqual(self.git("-C", caller, "status", "--porcelain"), before)
+        for refused in (caller, self.work):
             self.assertFalse(
-                Path(fresh).resolve().is_relative_to(Path(refused).resolve()), fresh
+                fresh.is_relative_to(refused.resolve()), fresh
             )
         metadata = self.metadata()
         target = pr_snapshot.capture(
@@ -1087,7 +1128,6 @@ class ControllerRefusals(SnapshotCase):
 
         message = self.refusal(pr_snapshot.TargetMoved, controller=lagging)
 
-        self.assertIn(f"fetch origin {self.base} && ", message)
         self.proceed(message, controller=lagging)
 
     def test_a_sparse_main_does_not_hand_its_patterns_to_the_fresh_checkout(self):
@@ -1188,8 +1228,9 @@ class ControllerRefusals(SnapshotCase):
 
                 message = self.refusal()
 
-                self.assertIn(f': "{path}"; make a fresh checkout of the exact', message)
-                self.assertIn("then restart the review from", message)
+                self.assertIn(f': "{path}"; start a fresh review', message)
+                self.assertEqual(shlex.split(message.split("exact base: ", 1)[1]),
+                                 [str(self.launcher), "https://github.com/acme/widget/pull/7"])
 
 
 class Guarding(SnapshotCase):

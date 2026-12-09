@@ -22,6 +22,20 @@ link one accepted finding to an attested child session that lands a local branch
 /plugin install underwrite@underwrite
 ```
 
+For one-command PR reviews from your terminal, link the launcher's marketplace
+copy into a directory on your PATH. With Claude Code's default install location:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$HOME/.claude/plugins/marketplaces/underwrite/scripts/underwrite" "$HOME/.local/bin/underwrite"
+```
+
+With Git, Python 3, Claude Code and an authenticated GitHub CLI installed, run
+`underwrite https://github.com/OWNER/REPO/pull/42` or `underwrite 'OWNER/REPO#42'`
+from any directory. It opens a new interactive Claude session with this checkout's
+plugin. To try a development checkout, invoke its `scripts/underwrite` directly.
+The first decision is whether the review understood the change correctly.
+
 ## Use
 
 ```
@@ -127,11 +141,17 @@ would not paste into claude.ai.
 
 ## Trust and execution
 
-Start a PR review from a clean checkout of its base, never from the PR head. Keep that
+The terminal launcher fetches the PR's exact base into a new private repository under
+`~/.claude/underwrite-controllers/`, checks a detached worktree under its `.worktrees/`,
+and starts Claude there. It leaves your current checkout alone. Each launch prints its
+worktree path. Keep it while the session or any linked local implementation needs it.
+The existing PR walk still rechecks the base, head and checkout before trusting the diff.
+
+Start an in-session PR review from a clean checkout of its base, never from the PR head. Keep that
 controller checkout on the base for the whole session. A controller may load repository
 instructions before Underwrite begins, so discovering the mistake later is not enough:
 stop and restart from the base checkout. The refusal names what it found and prints the
-command for a fresh checkout of the exact base to restart from.
+terminal launcher command for that PR.
 
 Every PR head is untrusted executable input, regardless of author, fork, audience, review,
 or merge state. Underwrite reads the head, PR conversation, linked issues, and command

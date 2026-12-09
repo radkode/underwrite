@@ -54,6 +54,12 @@ class SkillReferenceTriggers(unittest.TestCase):
     def section(self, heading):
         return skill_text("SKILL.md").split(heading, 1)[1].split("\n## ", 1)[0]
 
+    def test_pr_launcher_instructions_work_without_a_path_link(self):
+        ingest = " ".join(self.section("## Phase 0: scope and ingest").split())
+        self.assertIn("Resolve `$S/../../scripts/underwrite` to its absolute path", ingest)
+        self.assertIn("shell-quote the path and PR argument", ingest)
+        self.assertIn("Relay the printed command verbatim", ingest)
+
     def test_eval_is_read_before_the_six_rules(self):
         opening = skill_text("SKILL.md").split("## The six rules", 1)[0]
         self.assertIn(
