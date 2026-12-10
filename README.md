@@ -228,6 +228,14 @@ Above it sits what the walk covered against what it planned, with any beat it ne
 reached named and the risky ones marked read carefully, because a review that stopped at
 6 of 9 should not read like one that finished.
 The final render stays on your machine unless you agree to publish it, as **Finish** says.
+
+Open **Browse by file** below the recommendation to revisit a finding. Choose a file and
+claim to open its evidence, including items that were folded. In the live walk you can
+filter the index as you type, press Enter to open the first match, and use **Current
+item** to return to the active finding. You can also open any numbered item already
+read. Browsing keeps your place in the walk and your draft on its item. The saved report
+has the same file index and works offline with your browser's Find command.
+
 In a quoted change, **Head** identifies a line in the reviewed revision and **Before**
 identifies a removed line in the original revision of the diff. **Quote** numbers
 count the displayed rows when the source line cannot be verified. Select a line in
