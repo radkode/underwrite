@@ -235,7 +235,7 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
   overflow-wrap: anywhere;
 }
 .index-number { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.file-index code { font: 13px var(--mono); color: var(--accepted); text-decoration: underline; }
+.index-path { font: 13px var(--mono); color: var(--accepted); text-decoration: underline; }
 .index-claim { display: block; }
 .file-index li a:hover { background: var(--sunk); }
 .file-index :focus-visible, .current-link:focus-visible, .tk a:focus-visible {

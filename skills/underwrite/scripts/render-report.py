@@ -39,6 +39,7 @@ from session_store import (
     SessionStore,
     StoreError,
     canonical_slots,
+    read_legacy_beats,
     validate_beat,
 )
 
@@ -1392,7 +1393,7 @@ def file_index_html(beats, live):
         row = (
             f'<li><a id="index-item-{n}" href="#evidence-{n}">'
             f'<span class="index-number">Item {n}</span> '
-            f'<span><code>{html.escape(where)}</code> '
+            f'<span><code class="index-path">{html.escape(where)}</code> '
             f'<span class="index-claim">{md(beat.get("claim") or "")}</span></span></a></li>'
         )
         rows.append((path.casefold(), n, row))
@@ -2037,8 +2038,7 @@ def load(root, css_path, final=False):
             # The store canonicalizes these keys on the way in. A legacy session
             # never went through it, and an unread slot renders as an empty beat.
             beats = []
-            for path in sorted((root / "beats").glob("*.json")):
-                stored_beat = json.loads(path.read_text(encoding="utf-8"))
+            for stored_beat in read_legacy_beats(root):
                 if isinstance(stored_beat, dict):
                     stored_beat.pop("questions", None)
                 if isinstance(stored_beat, dict) and isinstance(
