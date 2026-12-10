@@ -701,6 +701,11 @@ class PublishingIsOptIn(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn("--standalone", line)
 
+    def test_legacy_finding_number_collisions_explain_how_to_recover(self):
+        prose = " ".join(skill_text("SKILL.md").split())
+        self.assertIn('JSON `1` and `"1"` both produce `#evidence-1`', prose)
+        self.assertIn("give each finding a unique positive integer in its `n` field", prose)
+
     def test_the_local_file_is_the_default_outcome(self):
         rule = self.finish()
         self.assertNotIn("Publish with the `Artifact` tool. If that tool is unavailable", rule)
