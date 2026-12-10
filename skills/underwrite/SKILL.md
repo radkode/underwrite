@@ -807,6 +807,10 @@ Every render states what the walk covered against what it planned, and names the
 never reached with their tiers. A walk the reviewer left at 6 of 9 says so on its own page.
 Do not describe a short walk as a finished review, in the terminal or in the report.
 
+In a legacy review folder, two findings with the same number stop the render before it
+writes a report. The error names both files. Reconcile them against the original walk
+before rendering again.
+
 Without `--final`, pending and failed delivery are valid live states and remain visibly
 unfinished, as do unresolved review intents, including ones with no findings.
 They are never shippable final states. A final render rejects them, as well as every

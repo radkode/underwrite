@@ -39,6 +39,7 @@ from session_store import (
     SessionStore,
     StoreError,
     canonical_slots,
+    read_legacy_beats,
     validate_beat,
 )
 
@@ -2037,8 +2038,7 @@ def load(root, css_path, final=False):
             # The store canonicalizes these keys on the way in. A legacy session
             # never went through it, and an unread slot renders as an empty beat.
             beats = []
-            for path in sorted((root / "beats").glob("*.json")):
-                stored_beat = json.loads(path.read_text(encoding="utf-8"))
+            for stored_beat in read_legacy_beats(root):
                 if isinstance(stored_beat, dict):
                     stored_beat.pop("questions", None)
                 if isinstance(stored_beat, dict) and isinstance(
