@@ -405,6 +405,18 @@ unsnappable ones into the body rather than dropping them.
 Iterating on the page design means editing `skills/underwrite/assets/report.css`, or
 passing `--css` to try something without a commit.
 
+## Checking the saved report in Firefox
+
+From the repository root, run these commands in a Python 3.11+ virtual environment. The check
+opens a freshly rendered report at mobile and desktop widths with JavaScript and network
+access disabled, then follows a file link to its folded evidence using Enter.
+
+```sh
+python -m pip install -r tests/browser/requirements.txt
+python -m playwright install firefox
+python -m unittest -v tests.browser.firefox_saved_report
+```
+
 ## Evals
 
 `evals/cases/` holds pull requests with a known answer: misses, where a defect shipped and a
