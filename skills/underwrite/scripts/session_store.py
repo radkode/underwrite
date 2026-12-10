@@ -160,6 +160,8 @@ class MigrationError(StoreError):
 
 
 def read_legacy_beats(root):
+    """Check the whole folder for shared evidence targets before validating individual beats."""
+    beats = []
     filenames = {}
     for path in sorted((root / "beats").glob("*.json")):
         try:
@@ -167,14 +169,17 @@ def read_legacy_beats(root):
         except UnicodeError as error:
             raise MigrationError(f"{path.name} is not valid UTF-8") from error
         number = beat.get("n") if isinstance(beat, dict) else None
-        if type(number) is int and number > 0:
+        if type(number) is int:
+            number = str(number)
+        if isinstance(number, str) and re.fullmatch(r"[1-9][0-9]*", number):
             if number in filenames:
                 raise MigrationError(
                     f"duplicate legacy beat {number} in {filenames[number]} and {path.name}. "
-                    "Each finding needs a unique number."
+                    "Give each finding a unique positive integer in its n field."
                 )
             filenames[number] = path.name
-        yield beat
+        beats.append(beat)
+    return beats
 
 
 def canonical_slots(slots):

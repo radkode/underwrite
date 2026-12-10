@@ -2094,22 +2094,34 @@ class RenderCli(unittest.TestCase):
     def test_duplicate_legacy_numbers_leave_the_last_saved_report_intact(self):
         self.put(beat(n=1, where="first.py:3"))
         self.assertEqual(self.run_cli("--standalone").returncode, 0)
-        saved = self.page()
+        report = self.root / "report.html"
+        saved = report.read_bytes()
+        original = self.root / "beats" / "01.json"
         duplicate = self.root / "beats" / "copy.json"
-        duplicate.write_text(json.dumps(beat(n=1, where="second.py:7")), encoding="utf-8")
+        for first, second in ((1, 1), ("1", 1), (1, "1")):
+            original.write_text(
+                json.dumps(beat(n=first, where="first.py:3")), encoding="utf-8")
+            duplicate.write_text(
+                json.dumps(beat(n=second, where="second.py:7")), encoding="utf-8")
+            for mode in ("--standalone", "--live"):
+                with self.subTest(first=first, second=second, mode=mode):
+                    result = self.run_cli(mode)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("duplicate legacy beat 1", result.stderr)
+                    self.assertIn("01.json", result.stderr)
+                    self.assertIn("copy.json", result.stderr)
+                    self.assertEqual(report.read_bytes(), saved)
+            with self.subTest(first=first, second=second, reader="store"):
+                with self.assertRaisesRegex(rr.StoreError, r"01\.json and copy\.json"):
+                    rr.SessionStore.legacy_presentation_snapshot(self.root)
 
-        for mode in ("--standalone", "--live"):
-            with self.subTest(mode=mode):
-                result = self.run_cli(mode)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("duplicate legacy beat 1", result.stderr)
-                self.assertIn("01.json", result.stderr)
-                self.assertIn("copy.json", result.stderr)
-                self.assertEqual(self.page(), saved)
-
+        self.put(beat(n=1, where="first.py:3"))
         duplicate.write_text(json.dumps(beat(n=2, where="second.py:7")), encoding="utf-8")
         self.assertEqual(self.run_cli("--standalone").returncode, 0)
-        self.assertIn('href="#evidence-2"', self.page())
+        page = self.page()
+        self.assertEqual(page.count('id="evidence-1"'), 1)
+        self.assertEqual(page.count('id="evidence-2"'), 1)
+        self.assertIn('href="#evidence-2"', page)
 
     def test_the_masthead_links_the_pr_and_its_head_through_the_real_entry_point(self):
         """The allowlist the links are gated on is built by the store, not by a caller."""
