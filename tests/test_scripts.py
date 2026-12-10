@@ -573,9 +573,9 @@ class TheWalk(unittest.TestCase):
         html = self.live(self.beats())
         track = html.split('<ol class="track"')[1].split("</ol>")[0]
         self.assertIn('aria-label="item 3 of 4"', track)
-        self.assertRegex(track, r'<li class="tk s-clean"[^>]*>1</li>')
-        self.assertRegex(track, r'<li class="tk s-acc"[^>]*>2</li>')
-        self.assertRegex(track, r'<li class="tk s-clean is-now" aria-current="step"[^>]*>3</li>')
+        self.assertRegex(track, r'<li class="tk s-clean"[^>]*><a href="#evidence-1"[^>]*>1</a></li>')
+        self.assertRegex(track, r'<li class="tk s-acc"[^>]*><a href="#evidence-2"[^>]*>2</a></li>')
+        self.assertRegex(track, r'<li class="tk s-clean is-now" aria-current="step"[^>]*><a href="#evidence-3"[^>]*>3</a></li>')
         self.assertRegex(track, r'<li class="tk is-todo"[^>]*>4</li>')
 
     def test_a_done_walk_has_no_stage_and_every_beat_in_the_ledger(self):
@@ -616,7 +616,8 @@ class TheWalk(unittest.TestCase):
         self.assertIn('data-n="7"', ledger)
         self.assertIn('<span class="hint">item 3 of 7</span>', stage)
         track = html.split('<ol class="track"')[1].split("</ol>")[0]
-        self.assertRegex(track, r'<li class="tk s-clean is-now" aria-current="step"[^>]*>3</li>')
+        self.assertIn('class="current-link" href="#evidence-3">Current item</a>', html)
+        self.assertRegex(track, r'<li class="tk s-clean is-now" aria-current="step"[^>]*><a href="#evidence-3"[^>]*>3</a></li>')
 
         legacy = rr.render(dict(self.session(), plan=seven_plan), seven_beats, "", {}, live=True, phase="parked")
         legacy_stage = legacy.split('id="stage"')[1].split("</section>")[0]
@@ -680,6 +681,34 @@ class TheWalk(unittest.TestCase):
             advanced = rr.render(loaded_session, loaded_beats, css, problems, live=True, phase="parked")
             advanced_stage = advanced.split('id="stage"')[1].split("</section>")[0]
             self.assertIn('data-n="6"', advanced_stage)
+
+
+class FileIndex(unittest.TestCase):
+    def test_live_and_saved_indexes_link_to_evidence_inside_each_reviewed_item(self):
+        session = {"plan": [{"n": 4, "where": "unread.py"}]}
+        beats = [
+            beat(n=1, where="z.py:5", claim="Keep the newer draft"),
+            beat(n=2, where="a.py:14", claim="Escape <draft>"),
+            beat(n=3, where="a.py:2", claim="Restore the draft"),
+        ]
+        for live in (True, False):
+            with self.subTest(live=live):
+                page = rr.render(session, beats, "", {}, live=live)
+                index = page.split('id="review-index"', 1)[1].split("</nav>", 1)[0]
+                self.assertEqual(re.findall(r'href="#evidence-(\d+)"', index), ["2", "3", "1"])
+                self.assertIn("Escape &lt;draft&gt;", index)
+                self.assertNotIn("unread.py", index)
+                self.assertEqual('id="review-filter"' in index, live)
+                for n in (1, 2, 3):
+                    card = page.split(f'id="item-{n}"', 1)[1].split("</details>", 1)[0]
+                    self.assertIn(f'id="evidence-{n}" tabindex="-1"', card.split("</summary>", 1)[1])
+                if not live:
+                    self.assertNotIn("<script", page)
+
+    def test_a_walk_with_only_planned_items_has_no_index_or_return_link(self):
+        page = rr.body_html({"plan": [{"n": 1, "where": "unread.py"}]}, [], {}, live=True)
+        self.assertNotIn('id="review-index"', page)
+        self.assertNotIn('href="#evidence-', page)
 
 
 class WalkCoverage(unittest.TestCase):
@@ -1249,8 +1278,8 @@ class ReviewRecommendation(unittest.TestCase):
         page = rr.render(self.session(audience={"mode": "review"}),
                          [self.flag(), second, beat(n=3)], "", {})
         summary = page.split('class="assessment"')[1].split("</section>")[0]
-        self.assertIn('<a href="#item-1">Item 1</a>: Include the authorization finding', summary)
-        self.assertIn('<a href="#item-2">Item 2</a>: Keep or revert the cache change?', summary)
+        self.assertIn('<a href="#evidence-1">Item 1</a>: Include the authorization finding', summary)
+        self.assertIn('<a href="#evidence-2">Item 2</a>: Keep or revert the cache change?', summary)
         self.assertIn("Nothing reaches GitHub until you post the whole review at the end.", summary)
         self.assertLess(summary.index('class="asks"'), summary.index("What this change is")
                         if "What this change is" in summary else len(summary))
@@ -1258,7 +1287,7 @@ class ReviewRecommendation(unittest.TestCase):
         legacy = self.flag()
         legacy.pop("decision")
         old = rr.render(self.session(audience={"mode": "review"}), [legacy], "", {})
-        self.assertIn('<a href="#item-1">Item 1</a>: Include in review or drop this finding?', old)
+        self.assertIn('<a href="#evidence-1">Item 1</a>: Include in review or drop this finding?', old)
 
     def test_a_finished_review_is_labelled_final_and_says_nothing_is_waiting(self):
         done = rr.render(self.session(), [beat(n=1), beat(n=2)], "", {})

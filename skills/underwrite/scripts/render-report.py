@@ -368,6 +368,21 @@ LIVE_JS = """<script>
   const enable = on => document.querySelectorAll('.act, .note, .why, .quote-ask')
     .forEach(el => el.disabled = !on || (done && el.dataset.action === 'next'));
 
+  function filterIndex(input) {
+    const index = input.closest('details');
+    const query = input.value.trim().toLowerCase();
+    let matches = 0;
+    for (const row of index.querySelectorAll('li')) {
+      row.hidden = !row.textContent.toLowerCase().includes(query);
+      if (!row.hidden) matches++;
+    }
+    const status = index.querySelector('[role="status"]');
+    if (!query) status.textContent = '';
+    else if (!matches) status.textContent = 'No matches. Try another file or finding.';
+    else status.textContent = matches === 1 ? '1 match. Enter opens it.'
+      : matches + ' matches. Enter opens the first.';
+  }
+
   async function swap(targetRev) {
     const response = await fetch('./fragment');
     if (!response.ok) throw new Error(await response.text() || response.status);
@@ -379,16 +394,33 @@ LIVE_JS = """<script>
     }));
     const reasons = new Map([...document.querySelectorAll('.acts')]
       .map(row => [row.dataset.acts, reasonOf(row)]));
-    const focused = document.activeElement && document.activeElement.closest('.acts');
+    const index = document.getElementById('review-index');
+    const listTop = index?.querySelector('ul').scrollTop;
+    const trackLeft = body.querySelector('.track').scrollLeft;
+    const active = document.activeElement;
+    const browseFocus = index?.contains(active) || active?.matches('.b-body') ? active.id : '';
+    const focused = active && active.closest('.acts');
     const focusKey = focused ? focused.dataset.acts : null;
-    const selection = document.activeElement && document.activeElement.classList.contains('note')
-      ? [document.activeElement.selectionStart, document.activeElement.selectionEnd]
+    const selection = active && active.matches('.note, #review-filter')
+      ? [active.selectionStart, active.selectionEnd]
       : null;
     body.innerHTML = fragment;
+    body.querySelector('.track').scrollLeft = trackLeft;
+    const filter = document.getElementById('review-filter');
+    if (index && filter) {
+      filter.closest('details').open = index.open;
+      filter.value = index.querySelector('input').value;
+      if (filter.value) filterIndex(filter);
+      filter.closest('nav').querySelector('ul').scrollTop = listTop;
+    }
     document.querySelectorAll('.beat').forEach(d => {
       if (open.has(d.dataset.n)) d.open = true;
       if (!known.has(d.dataset.n)) d.classList.add('is-new');
     });
+    if (browseFocus) {
+      document.getElementById(browseFocus)?.focus({preventScroll: true});
+      if (filter?.id === browseFocus && selection) filter.setSelectionRange(...selection);
+    }
     document.querySelectorAll('.acts').forEach(row => {
       const note = row.querySelector('.note');
       if (note && drafts.has(row.dataset.acts) && drafts.get(row.dataset.acts) !== null) {
@@ -576,6 +608,7 @@ LIVE_JS = """<script>
   // is optional there, and a keystroke that reads as "save this" must not be terminal.
   document.addEventListener('input', event => {
     const target = event.target;
+    if (target.id === 'review-filter') filterIndex(target);
     if (target && target.classList && target.classList.contains('note')) {
       disarm();
       editDraft(target.closest('.acts').dataset.acts, target.value);
@@ -585,6 +618,11 @@ LIVE_JS = """<script>
   document.addEventListener('keydown', event => {
     const target = event.target;
     if (event.key === 'Escape') { disarm(); return; }
+    if (target.id === 'review-filter' && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      if (target.value.trim()) target.closest('nav').querySelector('li:not([hidden]) a')?.click();
+      return;
+    }
     if (target && target.classList && target.classList.contains('note')) {
       if (event.key !== 'Enter') return;
       const row = target.closest('.acts');
@@ -1336,8 +1374,40 @@ def beat_html(
         + (f'<span class="b-questions">Q&amp;A · {len(questions)} question'
            f'{"s" if len(questions) != 1 else ""}</span>' if questions else "")
         + f"</summary>"
-        f'<div class="b-body">{"".join(body)}</div>'
+        f'<div class="b-body" id="evidence-{attr(n)}" tabindex="-1" role="group" '
+        f'aria-label="Evidence for item {attr(n)}">{"".join(body)}</div>'
         f"</details>"
+    )
+
+
+def file_index_html(beats, live):
+    rows = []
+    for beat in beats:
+        n = beat.get("n")
+        if type(n) is not int or n < 1:
+            continue
+        where = str(beat.get("where") or "")
+        location = LOCATION_LINE.fullmatch(where)
+        path = location["path"] if location else where
+        row = (
+            f'<li><a id="index-item-{n}" href="#evidence-{n}">'
+            f'<span class="index-number">Item {n}</span> '
+            f'<span><code>{html.escape(where)}</code> '
+            f'<span class="index-claim">{md(beat.get("claim") or "")}</span></span></a></li>'
+        )
+        rows.append((path.casefold(), n, row))
+    if not rows:
+        return ""
+    search = (
+        '<label for="review-filter">Filter by file or finding</label>'
+        '<input id="review-filter" type="search" autocomplete="off">'
+        '<p role="status"></p>'
+    ) if live else ""
+    return (
+        '<details id="review-index" class="file-index">'
+        '<summary id="index-toggle">Browse by file</summary>'
+        '<nav aria-label="Reviewed files and findings">' + search
+        + '<ul>' + "".join(row for _, _, row in sorted(rows)) + '</ul></nav></details>'
     )
 
 
@@ -1446,10 +1516,13 @@ def bar_html(session, beats, current, phase):
                 f"item {entry['n']}", entry["where"], word
             ) if part
         )
+        number = md(entry["n"])
+        if state is not None:
+            number = f'<a href="#evidence-{attr(entry["n"])}" aria-label="View {attr(title)}">{number}</a>'
         marks.append(
             f'<li class="tk {cls}{" is-now" if now else ""}"'
             f'{current_attr} title="{attr(title)}">'
-            f"{md(entry['n'])}</li>"
+            f"{number}</li>"
         )
     if current_n:
         position = f"item {current_n} of {total}" if total else f"item {current_n}"
@@ -1457,11 +1530,16 @@ def bar_html(session, beats, current, phase):
         position = f"{len(beats)} of {total} read" if total else f"{len(beats)} read"
     else:
         position = "waiting for item 1"
+    current_link = (
+        f'<a class="current-link" href="#evidence-{attr(current_n)}">Current item</a>'
+        if current_n else ""
+    )
     return (
         '<div class="bar">'
         f'<ol class="track" aria-label="{attr(position)}">{"".join(marks)}</ol>'
         '<span id="live" class="live starting" role="status">connecting</span>'
         '<div class="acts walk" data-acts="walk">'
+        f'{current_link}'
         '<button class="act" data-action="next">Next item</button>'
         '<span class="act-msg" role="status"></span></div>'
         "</div>"
@@ -1575,7 +1653,7 @@ def assessment_html(
     change = session.get("reconstruction")
     mode = session_mode(session)
     asks = "".join(
-        f'<li><a href="#item-{attr(beat.get("n", "?"))}">Item {md(beat.get("n", "?"))}</a>: '
+        f'<li><a href="#evidence-{attr(beat.get("n", "?"))}">Item {md(beat.get("n", "?"))}</a>: '
         f'{md(decision_text(beat, mode, replacement, untrusted_pr)[0])}</li>'
         for beat in beats if beat.get("state") == "flag"
     )
@@ -1698,6 +1776,7 @@ def body_html(
         session, beats, problems_by_n, validation_problems, replacement, untrusted_pr,
         walking=live and phase != "done", posted_links=posted_review_links(session, beats, is_stored),
     )]
+    parts.append(file_index_html(beats, live))
     if live:
         parts.append(bar_html(session, beats, current, phase))
         if phase != "done":
