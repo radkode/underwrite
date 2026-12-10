@@ -1392,7 +1392,7 @@ def file_index_html(beats, live):
         row = (
             f'<li><a id="index-item-{n}" href="#evidence-{n}">'
             f'<span class="index-number">Item {n}</span> '
-            f'<span><code>{html.escape(where)}</code> '
+            f'<span><code class="index-path">{html.escape(where)}</code> '
             f'<span class="index-claim">{md(beat.get("claim") or "")}</span></span></a></li>'
         )
         rows.append((path.casefold(), n, row))
