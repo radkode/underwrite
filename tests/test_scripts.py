@@ -2091,6 +2091,26 @@ class RenderCli(unittest.TestCase):
     def page(self, name="report.html"):
         return (self.root / name).read_text(encoding="utf-8")
 
+    def test_duplicate_legacy_numbers_leave_the_last_saved_report_intact(self):
+        self.put(beat(n=1, where="first.py:3"))
+        self.assertEqual(self.run_cli("--standalone").returncode, 0)
+        saved = self.page()
+        duplicate = self.root / "beats" / "copy.json"
+        duplicate.write_text(json.dumps(beat(n=1, where="second.py:7")), encoding="utf-8")
+
+        for mode in ("--standalone", "--live"):
+            with self.subTest(mode=mode):
+                result = self.run_cli(mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("duplicate legacy beat 1", result.stderr)
+                self.assertIn("01.json", result.stderr)
+                self.assertIn("copy.json", result.stderr)
+                self.assertEqual(self.page(), saved)
+
+        duplicate.write_text(json.dumps(beat(n=2, where="second.py:7")), encoding="utf-8")
+        self.assertEqual(self.run_cli("--standalone").returncode, 0)
+        self.assertIn('href="#evidence-2"', self.page())
+
     def test_the_masthead_links_the_pr_and_its_head_through_the_real_entry_point(self):
         """The allowlist the links are gated on is built by the store, not by a caller."""
         store = self.frozen_store(diff="diff --git a/src/app.py b/src/app.py\n")

@@ -159,6 +159,24 @@ class MigrationError(StoreError):
     pass
 
 
+def read_legacy_beats(root):
+    filenames = {}
+    for path in sorted((root / "beats").glob("*.json")):
+        try:
+            beat = json.loads(path.read_text(encoding="utf-8"))
+        except UnicodeError as error:
+            raise MigrationError(f"{path.name} is not valid UTF-8") from error
+        number = beat.get("n") if isinstance(beat, dict) else None
+        if type(number) is int and number > 0:
+            if number in filenames:
+                raise MigrationError(
+                    f"duplicate legacy beat {number} in {filenames[number]} and {path.name}. "
+                    "Each finding needs a unique number."
+                )
+            filenames[number] = path.name
+        yield beat
+
+
 def canonical_slots(slots):
     """Slot keys as the contract spells them. A pre-SQLite walk wrote WHAT and WHY, and
     every reader since iterates BEAT_SLOTS, so that prose sits on disk and renders as an
@@ -1465,18 +1483,7 @@ class SessionStore:
                 "linked implementation sessions require their authoritative database"
             )
 
-        beats = []
-        seen_beats = set()
-        for path in sorted((self.root / "beats").glob("*.json")):
-            try:
-                beat = json.loads(path.read_text(encoding="utf-8"))
-            except UnicodeError as error:
-                raise MigrationError(f"{path.name} is not valid UTF-8") from error
-            beat = self._beat_document(beat)
-            if beat["n"] in seen_beats:
-                raise MigrationError(f"duplicate legacy beat {beat['n']}")
-            seen_beats.add(beat["n"])
-            beats.append(beat)
+        beats = [self._beat_document(beat) for beat in read_legacy_beats(self.root)]
 
         records = []
         decisions = self.root / "decisions.jsonl"
