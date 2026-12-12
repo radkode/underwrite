@@ -204,12 +204,15 @@ LIVE_JS = """<script>
     try { sessionStorage.removeItem(pendingKey); } catch (_) {}
   }
 
+  let pendingStored = !!pending;
   function remember(value) {
     pending = value;
+    if (!value) clearRetryHints();
     try {
       if (value) sessionStorage.setItem(pendingKey, JSON.stringify(value));
       else sessionStorage.removeItem(pendingKey);
-    } catch (_) {}
+      pendingStored = !!value;
+    } catch (_) { pendingStored = false; }
   }
 
   // A body swap keeps typed notes from the DOM; a reload has only this.
@@ -299,12 +302,34 @@ LIVE_JS = """<script>
     if (msg) msg.textContent = text;
   }
 
+  function clearRetryHints() {
+    document.querySelectorAll('.retry-hint').forEach(hint => hint.remove());
+  }
+
+  function showPending(row, { blocked = false, detail = '' } = {}) {
+    if (!row) return;
+    const action = pending.action;
+    const noun = action === 'next' ? 'next item request' : NOUNS[action] || action;
+    const hint = document.createElement('span');
+    hint.className = 'retry-hint';
+    hint.textContent = resumedPending
+      ? 'Still waiting for confirmation.'
+      : `Your ${noun} is pending. Underwrite will retry automatically on the next live update.`;
+    hint.textContent += pendingStored
+      ? ` Reload to retry the saved ${noun} now.`
+      : ' Keep this tab open and try the same action again.';
+    if (detail) hint.textContent += ' ' + detail;
+    if (blocked) hint.textContent += ' Your new action was not sent. Your draft stays here.';
+    row.querySelector('.act-msg').replaceChildren(hint);
+  }
+
   function restorePending() {
     if (!pending || pending.session_id !== sessionId) return;
     const row = actionRow(pending);
     const note = row && row.querySelector('.note');
     if (note && !note.value && !pending.draftEdited) note.value = pending.note || '';
-    showMessage(pending, 'retry pending ' + pending.action);
+    if (sending) showMessage(pending, 'sending');
+    else showPending(row);
   }
 
   // Acting mid-action races the walk, so the controls close while one is running. They
@@ -465,11 +490,13 @@ LIVE_JS = """<script>
     if (sending || !connected || !usable || awaitingSeq !== null
         || payload.session_id !== sessionId) return false;
     remember(submission);
+    clearRetryHints();
     sending = true;
     enable(false);
     if (payload.action === 'next') paintLive('live working', 'Requesting the next item…');
     showMessage(submission, 'sending');
     let rejected = false;
+    let detail = '';
     try {
       const sent = await fetch('./act', {
         method: 'POST',
@@ -477,7 +504,7 @@ LIVE_JS = """<script>
         body: JSON.stringify(payload),
       });
       if (!sent.ok) {
-        const detail = (await sent.text()).trim() || sent.status;
+        detail = (await sent.text()).trim() || sent.status;
         rejected = sent.status >= 400 && sent.status < 500;
         if (rejected) remember(null);
         throw new Error(detail);
@@ -492,11 +519,8 @@ LIVE_JS = """<script>
       showMessage(submission, payload.action === 'next' ? owedNote() : '');
     } catch (err) {
       if (payload.action === 'next' && connected) paintLive('live', 'Next item request needs attention.');
-      showMessage(
-        submission,
-        rejected || (pending && pending.id === payload.id)
-          ? 'not sent, ' + err.message : 'saved'
-      );
+      if (pending && pending.id === payload.id) showPending(actionRow(pending), { detail });
+      else showMessage(submission, rejected ? 'not sent, ' + err.message : 'saved');
     } finally {
       sending = false;
       enable(connected && usable && awaitingSeq === null);
@@ -568,7 +592,7 @@ LIVE_JS = """<script>
     };
     if (fresh.action === 'drop') fresh.reason = reasonOf(row);
     if (pending && !sameAction(pending, fresh)) {
-      msg.textContent = 'Reload to retry the saved ' + pending.action + ' first. Your draft stays here.';
+      showPending(row, { blocked: true });
       return;
     }
     await sendAction(pending || fresh);
