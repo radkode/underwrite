@@ -3090,6 +3090,8 @@ class RenderCli(unittest.TestCase):
         self.assertIn("sessionId !== incomingSessionId", page)
         self.assertIn("location.reload()", page)
         self.assertIn("pending && !sameAction(pending, fresh)", page)
+        self.assertIn("retry automatically on the next live update", page)
+        self.assertIn("Your new action was not sent. Your draft stays here.", page)
         self.assertIn("retry the saved", page)
         self.assertIn("if (pending && state.head_id === pending.id)", page)
         self.assertIn("sent.status >= 400 && sent.status < 500", page)
