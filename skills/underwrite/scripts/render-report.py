@@ -312,13 +312,12 @@ LIVE_JS = """<script>
     const noun = action === 'next' ? 'next item request' : NOUNS[action] || action;
     const hint = document.createElement('span');
     hint.className = 'retry-hint';
-    if (!resumedPending) {
-      hint.textContent = `Your ${noun} is pending. Underwrite will retry automatically on the next live update.`;
-    } else if (pendingStored) {
-      hint.textContent = `Still waiting for confirmation. Reload to retry the saved ${noun}.`;
-    } else {
-      hint.textContent = `Your ${noun} is pending. Keep this tab open and try the same action again.`;
-    }
+    hint.textContent = resumedPending
+      ? 'Still waiting for confirmation.'
+      : `Your ${noun} is pending. Underwrite will retry automatically on the next live update.`;
+    hint.textContent += pendingStored
+      ? ` Reload to retry the saved ${noun} now.`
+      : ' Keep this tab open and try the same action again.';
     if (detail) hint.textContent += ' ' + detail;
     if (blocked) hint.textContent += ' Your new action was not sent. Your draft stays here.';
     row.querySelector('.act-msg').replaceChildren(hint);
