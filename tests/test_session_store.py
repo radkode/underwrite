@@ -98,6 +98,18 @@ class RecommendationAndDecisions(StoreCase):
             updated,
         )
 
+    def test_merge_impact_is_an_optional_boolean_on_findings(self):
+        for impact in (True, False):
+            self.store.put_beat(dict(FLAG, blocks_merge=impact))
+            saved = session_store.SessionStore(self.root).snapshot()[1][0]
+            self.assertIs(saved["blocks_merge"], impact)
+        for value in ("false", 0, 1, None, []):
+            with self.subTest(value=value), self.assertRaisesRegex(session_store.StoreError, "blocks_merge"):
+                self.store.put_beat(dict(FLAG, blocks_merge=value))
+        with self.assertRaisesRegex(session_store.StoreError, "blocks_merge"):
+            self.store.put_beat(dict(CLEAN, blocks_merge=True))
+        self.assertIs(self.beat(1)["blocks_merge"], False)
+
     def test_supplied_recommendation_must_be_nonempty_text(self):
         original = self.store.snapshot()[0]
         for value in (None, "", " \n ", 1, True, [], {}):
@@ -753,9 +765,12 @@ class FrozenTargets(unittest.TestCase):
             "question": "Include the finding in the report?",
             "recommendation": "Include it so the missing check is visible.",
         }
-        self._report_session(dict(FLAG, decision=decision))
+        self._report_session(dict(FLAG, decision=decision, blocks_merge=True))
         self.store.produce("accept-1", 1, "accept", "include it")
         accepted = self.store.snapshot()[1][0]
+        self.assertIs(accepted["blocks_merge"], True)
+        with self.assertRaisesRegex(session_store.Conflict, "cannot change blocks_merge"):
+            self.store.put_beat(dict(accepted, blocks_merge=False))
         changes = (
             dict(decision, question="Drop the finding instead?"),
             dict(decision, recommendation="Drop it."),

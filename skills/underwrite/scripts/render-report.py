@@ -424,17 +424,19 @@ LIVE_JS = """<script>
     }));
     const reasons = new Map([...document.querySelectorAll('.acts')]
       .map(row => [row.dataset.acts, reasonOf(row)]));
+    const detailsOpen = body.querySelector('.review-details')?.open;
     const index = document.getElementById('review-index');
     const listTop = index?.querySelector('ul').scrollTop;
     const trackLeft = body.querySelector('.track').scrollLeft;
     const active = document.activeElement;
-    const browseFocus = index?.contains(active) || active?.matches('.b-body') ? active.id : '';
+    const browseFocus = index?.contains(active) || active?.matches('.b-body, #review-details-toggle') ? active.id : '';
     const focused = active && active.closest('.acts');
     const focusKey = focused ? focused.dataset.acts : null;
     const selection = active && active.matches('.note, #review-filter')
       ? [active.selectionStart, active.selectionEnd]
       : null;
     body.innerHTML = fragment;
+    if (detailsOpen) body.querySelector('.review-details')?.setAttribute('open', '');
     body.querySelector('.track').scrollLeft = trackLeft;
     const filter = document.getElementById('review-filter');
     if (index && filter) {
@@ -1069,13 +1071,17 @@ def where_html(where, paths, target):
     return " ".join(out)
 
 
+def has_attestation(beat):
+    return beat.get("proof_kind") == "attested" and isinstance(beat.get("attestation"), dict)
+
+
 def attestation_html(beat):
     """What the gateway ran for this beat, from the verified receipt the store holds.
 
     Written by the store from the proof row, never by the walk, so the command and exit
     code here are the signed ones even when the PROOF slot paraphrases them."""
     attestation = beat.get("attestation")
-    if beat.get("proof_kind") != "attested" or not isinstance(attestation, dict):
+    if not has_attestation(beat):
         return ""
     argv = attestation.get("argv")
     command = shlex.join(argv) if isinstance(argv, list) and all(
@@ -1286,7 +1292,7 @@ def beat_html(
     if beat.get("landed") and mode != "report":
         branch = beat.get("branch")
         body.append(
-            '<div class="shipped"><span class="lbl">Landed</span>'
+            f'<div class="shipped"><span class="lbl">{"Posted" if mode == "review" else "Landed"}</span>'
             f'<code>{md(beat["landed"])}</code>'
             + (f"<span>on</span><code>{md(branch)}</code>" if branch else "")
             + "</div>"
@@ -1619,6 +1625,14 @@ def stage_html(session, beats, current, card):
     )
 
 
+def pending_review(beat):
+    delivery = beat.get("delivery")
+    return beat.get("state") == "accepted" and (
+        not beat.get("landed")
+        or isinstance(delivery, dict) and delivery.get("state") in ("pending", "failed")
+    )
+
+
 def assessment(session, beats, problems_by_n, validation_problems=(), walking=False):
     text = session.get("recommendation")
     if not isinstance(text, str) or not text.strip():
@@ -1634,14 +1648,7 @@ def assessment(session, beats, problems_by_n, validation_problems=(), walking=Fa
     if problems_by_n or validation_problems:
         limits.append("The report has validation problems; resolve them before relying on it.")
     if session.get("review_intents") or (
-        session_mode(session) == "review" and any(
-            beat.get("state") == "accepted"
-            and (not beat.get("landed") or (
-                isinstance(beat.get("delivery"), dict)
-                and beat["delivery"].get("state") in ("pending", "failed")
-            ))
-            for beat in beats
-        )
+        session_mode(session) == "review" and any(map(pending_review, beats))
     ):
         limits.append("A review delivery is still outstanding. Resolve the outstanding GitHub reviews.")
     owed = sum(beat.get("state") == "flag" for beat in beats)
@@ -1656,11 +1663,7 @@ def assessment(session, beats, problems_by_n, validation_problems=(), walking=Fa
     if unverified:
         limits.append(f"{unverified} item{'s' if unverified != 1 else ''} unverified.")
     if execution_mode(session) == "no_exec":
-        attested = sum(
-            beat.get("proof_kind") == "attested"
-            and isinstance(beat.get("attestation"), dict)
-            for beat in beats
-        )
+        attested = sum(map(has_attestation, beats))
         if attested:
             limits.append(
                 f"{attested} item{'s' if attested != 1 else ''} ran in the gateway "
@@ -1676,6 +1679,102 @@ def assessment(session, beats, problems_by_n, validation_problems=(), walking=Fa
             "Including a finding does not fix the issue it describes."
         )
     return label, text, limits, owed
+
+
+def review_guidance(session, beats, invalid, walking):
+    """Only an explicit finding assessment speaks to merge impact. Delivery is separate."""
+    findings = [b for b in beats if b.get("state") in ("flag", "accepted")]
+    blockers = [b for b in findings if b.get("blocks_merge") is True]
+    unknown = [b for b in findings if type(b.get("blocks_merge")) is not bool]
+    unverified = [b for b in beats if b.get("state") == "unverified"]
+    incomplete = not session.get("plan") or any(e["state"] is None for e in walk_entries(session, beats))
+    awaiting = [b for b in findings if b.get("state") == "flag"]
+    pending = [b for b in findings if pending_review(b)]
+    intents = session.get("review_intents")
+    posted = any(b.get("state") == "accepted" and b.get("landed") for b in findings) or any(
+        entry.get("state") == "landed" for entry in session.get("lands") or []
+    )
+
+    if invalid:
+        title = "Review needs correction"
+    elif blockers:
+        title = f"{len(blockers)} merge blocker{'s' if len(blockers) != 1 else ''}"
+    elif unknown:
+        title = "Merge impact unknown"
+    elif incomplete or walking:
+        title = "Review in progress" if walking else "Review incomplete"
+    elif intents:
+        title = "Review delivery pending"
+    elif not session.get("recommendation"):
+        title = "Merge impact unknown"
+    elif unverified and not findings:
+        title = "Verification needed"
+    elif not findings:
+        title = "No open findings"
+    else:
+        title = "No merge blockers flagged"
+
+    if invalid:
+        action = "Resolve the report errors before relying on this review."
+    elif replacement_required(session) and (awaiting or pending or intents):
+        action = "Start a supervised replacement before posting this review."
+    elif intents:
+        action = "Check the outstanding GitHub review. Do not post it twice."
+    elif awaiting:
+        action = (
+            "Decide how to answer the open questions."
+            if any(b.get("resolution_kind") == "decision" for b in awaiting)
+            else "Decide which findings to include in the review."
+        )
+    elif incomplete and session.get("plan"):
+        action = "Finish reviewing the remaining items before deciding whether to merge."
+    elif walking:
+        action = "Continue the review. The recommendation may change."
+    elif any(isinstance(b.get("delivery"), dict) and b["delivery"].get("state") == "failed" for b in pending):
+        action = "Check the failed delivery before retrying the review."
+    elif pending:
+        action = "Preview the GitHub review and approve it before posting."
+    elif blockers:
+        action = "The PR author needs to fix the blocking issues. Verify the changes before merging."
+    elif unknown:
+        action = "Review the findings with the PR maintainer before merging."
+    elif incomplete:
+        action = "Confirm which changes were reviewed. No review plan was recorded."
+    elif unverified:
+        action = "Check the remaining evidence before deciding whether to merge."
+    elif not session.get("recommendation"):
+        action = "Ask for a recommendation before deciding whether to merge."
+    elif posted:
+        action = "The review is complete. Nothing is waiting on you. A maintainer decides whether to merge."
+    else:
+        action = "Choose a verdict and preview the review before posting it to GitHub."
+    return title, action, blockers, unknown, unverified
+
+
+def merge_summary_html(session, beats, invalid, walking, asks):
+    title, action, blockers, unknown, unverified = review_guidance(session, beats, invalid, walking)
+    rows = []
+    for beat in blockers + unknown:
+        number = beat["n"]
+        impact = "Impact unknown · " if blockers and beat.get("blocks_merge") is not True else ""
+        rows.append(
+            f'<li>{impact}<a href="#evidence-{attr(number)}">Item {md(number)}</a> '
+            f'{md(beat.get("claim") or beat.get("where") or "Review finding")}</li>'
+        )
+    issues = f'<ul class="merge-findings">{"".join(rows)}</ul>' if rows else ""
+    if session.get("review_intents"):
+        action += ' <a href="#outstanding-reviews">Check delivery</a>'
+    checks = ""
+    if unverified:
+        links = ", ".join(
+            f'<a href="#evidence-{attr(b["n"])}">Item {md(b["n"])}</a>' for b in unverified
+        )
+        checks = f'<p class="verify-items">Read the unverified items &middot; {links}</p>'
+    tone = "needs-work" if invalid or blockers else "review-status"
+    return (
+        f'<div class="merge-summary {tone}"><h2>{title}</h2>{issues}'
+        f'<p><strong>Next step</strong> {action}</p>{asks}{checks}</div>'
+    )
 
 
 NEXT_STEP = {
@@ -1699,30 +1798,51 @@ def assessment_html(
         f'{md(decision_text(beat, mode, replacement, untrusted_pr)[0])}</li>'
         for beat in beats if beat.get("state") == "flag"
     )
+    decisions = f'{owed} decision{"s" if owed != 1 else ""} owed'
+    advice = f'<h2>{label}</h2><p class="recommendation">{md(text)}</p>'
+    details = "".join(f'<p class="qualification">{md(limit)}</p>' for limit in limits)
+    if change:
+        details += f'<h3>What this change is</h3><p class="change">{md(change)}</p>'
+    waiting = ""
     if asks:
         blocked = replacement or (mode == "branch" and untrusted_pr)
-        step = (
-            "Implementing is blocked for this session; a finding can only be dropped or noted."
-            if blocked else NEXT_STEP[mode]
-        )
+        step = NEXT_STEP[mode]
+        if blocked:
+            step = (
+                "Posting is blocked for this session. You can drop a finding or leave a note."
+                if mode == "review"
+                else "Implementing is blocked for this session; a finding can only be dropped or noted."
+            )
         waiting = f'<ul class="asks">{asks}</ul><p class="next-step">{step}</p>'
-    elif label == "Final recommendation" and any(b.get("state") == "unverified" for b in beats):
-        waiting = '<p class="next-step">The walk is complete. Read the unverified items before deciding whether to merge.</p>'
-    elif label == "Final recommendation":
-        waiting = '<p class="next-step">The review is complete. Nothing is waiting on you.</p>'
+
+    if mode == "review":
+        invalid = bool(problems_by_n or validation_problems)
+        overview = merge_summary_html(session, beats, invalid, walking, waiting)
+        posted = "".join(
+            f'<a href="{attr(url)}" target="_blank" rel="noreferrer noopener">View posted review on GitHub</a>'
+            for url in posted_links
+        )
+        if details or not owed:
+            toggle = "Review details"
+            if execution_mode(session) == "no_exec":
+                toggle += " · Includes sandbox checks" if any(map(has_attestation, beats)) else " · Static inspection"
+            details = (
+                f'<details class="review-details"{" open" if invalid else ""}>'
+                f'<summary id="review-details-toggle">{toggle}</summary>'
+                f'<p class="decisions-owed">{decisions} in this review</p>{details}</details>'
+            )
+        else:
+            details = f'<p class="decisions-owed">{decisions}</p>'
+        body = overview + advice + posted + details
     else:
-        waiting = ""
-    return (
-        '<section class="assessment" aria-label="Review recommendation">'
-        f'<h2>{label}</h2><p class="recommendation">{md(text)}</p>'
-        f'<p class="decisions-owed">{owed} decision{"s" if owed != 1 else ""} owed</p>'
-        + "".join(f'<p class="next-step"><a href="{attr(url)}" target="_blank" '
-                  'rel="noreferrer noopener">View posted review on GitHub</a></p>' for url in posted_links)
-        + waiting
-        + "".join(f'<p class="qualification">{md(limit)}</p>' for limit in limits)
-        + (f'<h3>What this change is</h3><p class="change">{md(change)}</p>' if change else "")
-        + '</section>'
-    )
+        if label == "Final recommendation":
+            waiting = (
+                '<p class="next-step">The walk is complete. Read the unverified items before deciding whether to merge.</p>'
+                if any(b.get("state") == "unverified" for b in beats)
+                else '<p class="next-step">The review is complete. Nothing is waiting on you.</p>'
+            )
+        body = advice + f'<p class="decisions-owed">{decisions}</p>' + waiting + details
+    return f'<section class="assessment" aria-label="Review recommendation">{body}</section>'
 
 
 def review_intents_html(session):
@@ -1762,7 +1882,7 @@ def review_intents_html(session):
             f'<span>Intent: <code>{md(intent["intent_id"])}</code></span>{detail}</div>'
         )
     return (
-        '<section class="sec"><div class="sec-head"><h2>Outstanding GitHub reviews</h2>'
+        '<section class="sec" id="outstanding-reviews"><div class="sec-head"><h2>Outstanding GitHub reviews</h2>'
         '<span class="hint">Delivery is unresolved, including reviews with no findings.</span>'
         f'</div>{"".join(rows)}</section>'
     )
@@ -1896,15 +2016,18 @@ def body_html(
         )
 
     if session.get("lands") and mode != "report":
+        tags = dict(LANDS_TAG, landed="Posted") if mode == "review" else LANDS_TAG
         rows = "".join(
             f'<div class="next-row {attr(l.get("state", "open"))}">'
-            f'<span class="tag">{LANDS_TAG.get(l.get("state"), "Your call")}</span>'
+            f'<span class="tag">{tags.get(l.get("state"), "Your call")}</span>'
             f'<span class="what">{md(l.get("what", ""))}</span>'
             f'<span class="where">{md(l.get("where", ""))}</span></div>'
             for l in session["lands"]
         )
         audience = session.get("audience")
         hint = audience.get("why", "") if isinstance(audience, dict) else ""
+        if mode == "review":
+            hint = "A posted review leaves the merge decision to a PR maintainer."
         parts.append(
             '<section class="sec"><div class="sec-head"><h2>What lands</h2>'
             f'<span class="hint">{md(hint)}</span></div>'
@@ -2209,6 +2332,13 @@ def main():
         session, beats, problems_by_n, all_problems, walking=args.live,
     )
     print(f"{label}: {recommendation}", file=sys.stderr)
+    if session_mode(session) == "review":
+        title, action, blockers, unknown, _ = review_guidance(session, beats, bool(all_problems), args.live)
+        print(title, file=sys.stderr)
+        for beat in blockers + unknown:
+            impact = "Blocks merge" if beat.get("blocks_merge") is True else "Impact unknown"
+            print(f"{impact} · Item {beat['n']} · {beat.get('claim', '')}", file=sys.stderr)
+        print(f"Next step: {action}", file=sys.stderr)
     print(f"{owed} decision{'s' if owed != 1 else ''} owed", file=sys.stderr)
     for limit in limits:
         print(limit, file=sys.stderr)

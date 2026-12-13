@@ -57,6 +57,11 @@ not new actions. Write both for every new review; older sessions without them st
 and visibly say the recommendation was not recorded. An accepted report freezes its
 decision wording with the finding.
 
+`blocks_merge` is an optional boolean on a flag or its resolution. Only open flags
+and included findings in review mode contribute to the merge summary. A dropped
+finding or a recorded decision stops counting. Posting a comment preserves the
+finding's merge impact. An omitted value leaves the impact unknown.
+
 Question history is a read-only projection of ordered action receipts, separate from
 `call` and finding text. Each entry has `seq`, `question`, `state`, `answer`, and
 `evidence`; unanswered entries have no answer or evidence. Never write a beat's

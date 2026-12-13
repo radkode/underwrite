@@ -315,6 +315,8 @@ class RecommendationContract(unittest.TestCase):
             "A static review cannot claim verified runtime behavior",
             "Before the walk is complete, call it provisional",
             "say in the recommendation whether it blocks the merge",
+            "set the top-level boolean `blocks_merge` from the evidence",
+            "If the evidence cannot settle it, omit the field",
         ):
             self.assertIn(phrase, text)
 
