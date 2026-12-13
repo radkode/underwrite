@@ -346,6 +346,10 @@ def proof_kind_problems(beat):
 
 
 def decision_problems(beat):
+    if "blocks_merge" in beat and (
+        type(beat["blocks_merge"]) is not bool or beat.get("state") not in FLAG_STATES
+    ):
+        return [f"beat {beat.get('n', '?')}: blocks_merge must be a boolean on a finding"]
     if "decision" not in beat:
         return []
     decision = beat["decision"]
@@ -4283,7 +4287,7 @@ class SessionStore:
                 if current.get("state") == "accepted":
                     if self._audience_mode(session) == "report":
                         frozen_fields = (
-                            "tier", "claim", "where", "slots", "diff", "decision",
+                            "tier", "claim", "where", "slots", "diff", "decision", "blocks_merge",
                             "proof_kind", "attested_proof",
                         )
                         changed_fields = [

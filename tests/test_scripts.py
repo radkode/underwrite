@@ -1344,6 +1344,91 @@ class ReviewRecommendation(unittest.TestCase):
             self.assertEqual(rr.posted_review_links(dict(session, lands=[]),
                              [beat(state="accepted", landed=artifact)], True), [])
 
+    def test_posting_does_not_clear_a_merge_blocker(self):
+        review = self.session(audience={"mode": "review", "why": "the frozen PR is open"},
+                              lands=[{"state": "landed", "where": "https://example.org/42"}])
+        finding = beat(state="accepted", landed="https://example.org/42", blocks_merge=True,
+                       claim="Unescaped <title> in the report")
+        other = beat(n=2, state="accepted", landed="https://example.org/42", blocks_merge=False)
+        page = rr.render(review, [finding, other], "", {})
+        summary = page.split("</section>")[0]
+        self.assertIn("1 merge blocker", summary)
+        self.assertIn('href="#evidence-1"', summary)
+        self.assertIn("Unescaped &lt;title&gt;", summary)
+        self.assertNotIn('href="#evidence-2"', summary)
+        self.assertIn("PR author", summary)
+        self.assertIn("before merging", summary)
+        self.assertNotIn("Nothing is waiting on you", summary)
+        self.assertIn(">Posted</span>", page)
+        self.assertNotIn("the frozen PR is open", page)
+
+    def test_legacy_and_nonblocking_findings_have_different_merge_advice(self):
+        review = self.session(audience={"mode": "review"})
+        item = beat(state="accepted", landed="https://example.org/42")
+        for impact in ({}, {"blocks_merge": "false"}):
+            page = rr.render(review, [dict(item, **impact), beat(n=2)], "", {})
+            summary = page.split("</section>")[0]
+            self.assertIn("Merge impact unknown", summary)
+            self.assertIn('href="#evidence-1"', summary)
+            self.assertNotIn("No merge blockers", summary)
+        dismissed = beat(n=2, state="dropped", blocks_merge=True)
+        page = rr.render(review, [dict(item, blocks_merge=False), dismissed], "", {})
+        self.assertIn("No merge blockers flagged", page)
+        self.assertIn("maintainer", page)
+        self.assertNotIn("Safe to merge", page)
+
+    def test_a_mixed_review_does_not_classify_an_unknown_finding_as_blocking(self):
+        session = self.session(audience={"mode": "review"})
+        known = beat(state="accepted", landed="review", blocks_merge=True)
+        legacy = beat(state="accepted", n=2, landed="review")
+        summary = rr.render(session, [legacy, known], "", {}).split("</section>")[0]
+        self.assertIn("1 merge blocker", summary)
+        self.assertIn('Impact unknown · <a href="#evidence-2">Item 2</a>', summary)
+        self.assertIn("Verify the changes before merging", summary)
+
+    def test_an_open_decision_is_distinct_from_a_blocker(self):
+        review = self.session(audience={"mode": "review"})
+        ask = dict(self.flag(), blocks_merge=False)
+        page = rr.body_html(review, [ask, beat(n=2)], {}, live=True, phase="parked")
+        summary = page.split("</section>")[0]
+        self.assertIn("1 decision owed", summary)
+        self.assertIn("Decide", summary)
+        self.assertIn(ask["decision"]["question"], summary)
+        self.assertNotIn("1 merge blocker", summary)
+        self.assertNotIn("Nothing is waiting", summary)
+
+    def test_remaining_work_links_to_evidence_and_does_not_imply_clearance(self):
+        review = self.session(audience={"mode": "review"})
+        for items, expected in (
+            ([beat(n=1)], "Finish reviewing"),
+            ([beat(n=1), beat(n=2, state="unverified")], 'href="#evidence-2"'),
+            ([beat(n=1), beat(n=2, state="accepted", blocks_merge=True)], "Preview"),
+        ):
+            with self.subTest(expected=expected):
+                summary = rr.render(review, items, "", {}).split("</section>")[0]
+                self.assertIn(expected, summary)
+                self.assertNotIn("Nothing is waiting", summary)
+
+    def test_static_review_with_unverified_items_shows_its_limits_before_expansion(self):
+        session = self.session(audience={"mode": "review"}, execution_policy={"mode": "no_exec"})
+        page = rr.render(session, [beat(n=1), beat(n=2, state="unverified")], "", {})
+        summary = page.split("</summary>")[0]
+        self.assertIn("Verification needed", summary)
+        self.assertIn("Static inspection", summary)
+        self.assertIn("Check the remaining evidence", summary)
+        self.assertNotIn("No open findings", summary)
+
+    def test_review_errors_and_failed_posts_do_not_prompt_for_another_post(self):
+        review = self.session(audience={"mode": "review"})
+        items = [beat(n=1), beat(n=2, state="accepted", blocks_merge=True, delivery={"state": "failed"})]
+        for problems, expected in (({}, "Check the failed delivery"), ({1: ["bad proof"]}, "Review needs correction")):
+            with self.subTest(problems=problems):
+                summary = rr.render(review, items, "", problems).split("</section>")[0]
+                self.assertIn(expected, summary)
+                self.assertNotIn("approve it before posting", summary)
+                if problems:
+                    self.assertIn('<details class="review-details" open>', summary)
+
     def test_a_blocked_session_does_not_promise_the_blocked_action(self):
         page = rr.render(self.session(target={"kind": "github_pr", "repo": "a/b", "number": 1}),
                          [self.flag()], "", {})
@@ -2260,6 +2345,9 @@ class RenderCli(unittest.TestCase):
         self.assertNotIn("Final recommendation", fragment)
         self.assertNotIn("Nothing is waiting on you", fragment)
         self.assertIn("A review delivery is still outstanding.", fragment)
+        self.assertIn('href="#outstanding-reviews"', fragment)
+        self.assertIn('id="outstanding-reviews"', fragment)
+        self.assertNotIn("No merge blockers", fragment)
 
         review_url = "https://example.test/reviews/17"
         store.bind_review_id(intent_id, 17)
@@ -2828,6 +2916,19 @@ class RenderCli(unittest.TestCase):
 
         self.assertEqual(final.returncode, 1)
         self.assertIn("accepted legacy beat 1 has no accept action", final.stderr)
+
+    def test_terminal_and_saved_report_name_the_same_blocker_and_next_step(self):
+        self.session({
+            "repo": "acme/widget", "audience": {"mode": "review"}, "plan": [{"n": 1}],
+            "recommendation": "Fix the retry before merging.",
+        })
+        self.put(beat(n=1, state="accepted", blocks_merge=True, claim="Retry repeats a save",
+                      delivery_kind="review", landed="https://example.test/review/2"))
+        done = self.run_cli("--standalone", "--final")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for phrase in ("1 merge blocker", "Verify the changes before merging", "Retry repeats a save"):
+            self.assertIn(phrase, done.stderr)
+            self.assertIn(phrase, self.page())
 
     def test_a_final_review_with_its_url_exits_zero(self):
         review_url = "https://example.test/review/2"

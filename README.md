@@ -216,6 +216,12 @@ handling untrusted artifacts. Neither the gateway nor the linked implementation 
 
 ## The page drives
 
+On an open PR, start with **Next step**. Select an item number to see the evidence.
+The summary separates merge blockers from questions you still need to answer.
+Posting a review leaves its blockers in place for the author to address. When a
+finding has no recorded merge impact, the page asks you to check it. GitHub still
+determines whether the PR can merge.
+
 A walk serves itself on loopback, and the page is where you actually review. While a walk
 is listening, the beat being read leads the page on its own, under a bar that stays in
 view: the plan as a track with the current beat marked, the agent's own sentence about
