@@ -250,7 +250,14 @@ Resolving a beat asks twice, because none of it can be walked back: the store le
 and drop out of an open flag only, and refuses to re-decide a beat that carries a delivery.
 So Implement, Include, Record decision and Drop all arm on the first click and send on the
 second. The confirmation names the item and stays visible while you decide. Cancel or
-Escape dismisses it. Save note and Next item go straight through.
+Escape dismisses it.
+
+**Save note** keeps your words on the item in the local report. **Ask question** sends
+them to the agent, whose reply appears on the same item. **Next item** moves on without
+sending your draft or deciding an open finding. The draft stays with the item in this tab.
+**Include in review** queues the finding and records your words locally. The agent drafts
+the GitHub comment separately, and you approve the complete review before anything is posted.
+
 Drop also asks which kind of miss it was, wrong, intentional, not worth it or pre-existing,
 as a chip beside the button and in your own words, so a later session can count what the
 walk got wrong.
@@ -411,6 +418,7 @@ From the repository root, run these commands in a Python 3.11+ virtual environme
 offline check follows a file link to folded evidence using Enter at mobile and desktop
 widths with JavaScript and network access disabled. The live checks interrupt a save on
 a local server, then verify retry guidance, draft preservation and single delivery.
+They also check that Next item leaves unsent text in the browser.
 
 ```sh
 python -m pip install -r tests/browser/requirements.txt

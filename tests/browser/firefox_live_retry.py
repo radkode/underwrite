@@ -60,6 +60,27 @@ class LiveRetryInFirefox(Served):
         expect(self.note).to_have_value("What happens offline?")
         expect(self.hint).to_have_count(0)
 
+    def test_next_advances_without_sending_or_clearing_the_draft(self):
+        action = self.enterContext(ThreadPoolExecutor(1)).submit(self.await_action)
+        self.page.goto(self.url)
+        expect(self.live).to_contain_text("Waiting for you")
+        self.note.fill("Unfinished thought")
+        self.stage.get_by_role("button", name="Next item").click()
+        expect(self.live).to_contain_text("Next item requested. Waiting for the agent.")
+        expect(self.live).to_contain_text("Open item 2 for your draft.")
+        sent = action.result(timeout=5)
+        self.assertEqual(sent["action"], "next")
+        self.assertEqual(sent["note"], "")
+        events = self.decisions()
+        self.assertEqual([event for event in events if event["action"] != "next"], [])
+        self.assertEqual([event["action_id"] for event in events], [sent["id"]])
+        self.assertEqual(events[0]["note"], "")
+        self.page.get_by_role("link", name="Current item").click()
+        expect(self.note).to_be_visible()
+        expect(self.note).to_have_value("Unfinished thought")
+        self.page.reload()
+        expect(self.note).to_have_value("Unfinished thought")
+
     def test_reload_recovers_without_a_live_update(self):
         self.interrupt_save(1)
         expect(self.hint).to_contain_text("Reload to retry the saved note now")

@@ -165,13 +165,17 @@ LIVE_JS = """<script>
     accept: 'decision', drop: 'decision', decide: 'decision',
   };
   function held(kind, headState) {
-    if (kind === 'next') return headState === 'applied'
-      ? 'Next item recorded. Waiting for the walk to continue.'
-      : 'Next item requested. Waiting for the walk to pick it up.';
+    if (kind === 'next') {
+      const message = headState === 'applied'
+        ? 'Next item recorded. Waiting for the agent to continue.'
+        : 'Next item requested. Waiting for the agent.';
+      const draft = document.querySelector('#stage .note');
+      return draft?.value.trim() ? message + ' Open item ' + draft.closest('.acts').dataset.acts + ' for your draft.' : message;
+    }
     if (kind === 'question') {
       return headState === 'applied'
         ? 'the answer is recorded; waiting for the walk to acknowledge it'
-        : 'your question is saved; waiting for the walk to answer it';
+        : 'Question sent. Waiting for the agent to answer.';
     }
     const noun = NOUNS[kind] || kind || 'call';
     return headState === 'applied'
@@ -588,7 +592,7 @@ LIVE_JS = """<script>
       session_id: sessionId,
       n: n === 'walk' || button.dataset.action === 'next' ? null : +n,
       action: button.dataset.action,
-      note: note ? note.value.trim() : '',
+      note: note && button.dataset.action !== 'next' ? note.value.trim() : '',
     };
     if (fresh.action === 'drop') fresh.reason = reasonOf(row);
     if (pending && !sameAction(pending, fresh)) {
@@ -1290,6 +1294,7 @@ def beat_html(
     if live:
         flag = beat.get("state") == "flag"
         enter, mod = "saves a note", None
+        effect = ""
         if flag:
             decision_only = beat.get("resolution_kind") == "decision"
             report_accept_problems = []
@@ -1321,56 +1326,62 @@ def beat_html(
                 )
             else:
                 action = "decide" if decision_only else "accept"
-                label = "Record decision" if decision_only else {
-                    "branch": "Implement",
-                    "review": "Include in review",
-                    "report": "Include in report",
-                }[mode]
+                if decision_only:
+                    label = "Record decision"
+                    effect = "Record decision saves your answer and closes this question."
+                    placeholder = "record the decision in your own words"
+                    enter = "records"
+                else:
+                    label, effect = {
+                        "review": (
+                            "Include in review",
+                            "Include in review queues the finding. Your words stay on this item. "
+                            "The agent drafts the GitHub comment separately. You approve the full review before posting.",
+                        ),
+                        "report": (
+                            "Include in report",
+                            "Include in report adds the finding to the local report without posting it.",
+                        ),
+                        "branch": (
+                            "Implement",
+                            "Implement asks the agent to apply, verify and commit the proposed fix.",
+                        ),
+                    }[mode]
+                    placeholder = "note, question or reason"
+                    mod = "implements" if mode == "branch" else "includes"
                 controls = (
                     '<span class="acts-decide">'
                     f'<button class="act primary" data-action="{action}">{label}</button>'
                     '<button class="act" data-action="drop">Drop</button></span>'
                     + why_html(n)
                 )
-                placeholder = (
-                    "record the decision in your own words"
-                    if decision_only
-                    else "or put it in your own words"
-                )
-                verb = {"Implement": "implements", "Record decision": "records"}.get(
-                    label, "includes"
-                )
-                if decision_only:
-                    enter = "records"
-                else:
-                    mod = verb
         else:
             controls = ""
-            placeholder = "note this for the record"
-        # The stage carries its own Next item so the whole decision happens in one row,
-        # and says what the keys do, once, where the reviewer is acting.
-        advance = keys = help = ""
-        if flag and not blocked and not decision_only and mode == "review":
-            help = (
-                "Include in review queues the finding and saves your words with this item. "
-                "You preview the GitHub comment before posting. Ask question sends your words to the walk. "
+            placeholder = "write a note or question"
+        advance = keys = ""
+        decision_help = ""
+        if flag:
+            decision_help = (
+                '<span class="acts-help"><strong>Final after confirmation</strong>'
+                + (f"<span>{effect}</span>" if effect else "")
+                + "<span>Drop dismisses this item. Pick a category and type why. Both stay in the local report.</span></span>"
             )
+        note_help = (
+            "Save note keeps your words on this item without deciding. Notes stay in the local report."
+            if flag else "Save note keeps your words on this item in the local report."
+        )
+        next_help = ""
         if stage:
             advance = '<button class="act" data-action="next">Next item</button>'
             if beat.get("diff"):
-                enter += " or sends a line question"
+                enter += " (asks the agent if your text starts with a selected line reference)"
             hints = [f"<kbd>Enter</kbd> {enter}"]
             if mod:
                 hints.append(f'<kbd><span data-mod>⌘</span>Enter</kbd> {mod}')
             hints.append("<kbd>n</kbd> next item")
             keys = f'<span class="keys">{" · ".join(hints)}</span>'
-            if flag:
-                help += (
-                    "Save note keeps your words on this item without deciding. "
-                    "Next item leaves this decision open and goes on to the next item."
-                )
-        if help:
-            help = f'<span class="acts-help">{help}</span>'
+            next_action = "leaves this decision open" if flag else "moves on"
+            next_help = f"<span>Next item {next_action}. Your unsent draft stays on this item in this tab.</span>"
         others = (
             '<span class="acts-else">'
             '<button class="act" data-action="note">Save note</button>'
@@ -1380,8 +1391,14 @@ def beat_html(
         # The note comes first so Tab lands on the primary right after typing.
         body.append(
             f'<div class="acts" data-acts="{attr(n)}">'
-            f'<input class="note" aria-label="your words, item {attr(n)}" placeholder="{placeholder}">'
-            f'{controls}{others}<span class="act-msg" role="status"></span>{help}{keys}</div>'
+            f'<input class="note" aria-label="your words, item {attr(n)}" '
+            f'aria-describedby="effects-{attr(n)}" placeholder="{placeholder}">'
+            f'{controls}{others}<span class="act-msg" role="status"></span>'
+            f'<span class="action-guide" id="effects-{attr(n)}">{decision_help}'
+            f'<span><strong>{"Keep reviewing" if flag else "No decision needed"}</strong>'
+            f'<span>{note_help}</span>'
+            '<span>Ask question sends your text to the agent, who replies here before you move on.</span>'
+            f'{next_help}</span></span>{keys}</div>'
         )
 
     return (
