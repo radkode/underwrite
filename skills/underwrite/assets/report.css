@@ -603,6 +603,8 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .quote-ask {
   width: 100%;
   border: 0;
+  background: transparent;
+  color: inherit;
   text-align: left;
   cursor: pointer;
 }
@@ -773,7 +775,7 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tk.is-todo { border-style: dashed; }
 .tk a { display: grid; place-items: center; width: 100%; height: 100%; color: inherit; }
 .current-link { color: var(--ink-2); font-size: 13px; text-underline-offset: 3px; }
-.bar ~ .sec .b-body { scroll-margin-block-start: 9rem; }
+.bar ~ .sec :is(.b-body, .acts, .note, .act, .why, .quote-ask) { scroll-margin-block-start: 9rem; }
 .b-body { scroll-margin-block-start: 5rem; }
 .b-body:focus-visible { outline: 2px solid var(--accepted); outline-offset: -2px; }
 .tk.is-now  { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3px var(--ink); }
@@ -905,12 +907,23 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .acts.walk { padding-top: 2px; }
 .acts-decide, .acts-else { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .acts-else { margin-left: auto; }
-.acts-help {
+.action-guide {
   flex-basis: 100%;
-  max-width: 70ch;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px 24px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
   font-size: 13px;
   color: var(--ink-2);
 }
+.action-guide > span {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  max-width: 70ch;
+}
+.action-guide strong { color: var(--ink); }
 .execution-blocked {
   font-family: var(--mono);
   font-size: 11px;
@@ -1016,6 +1029,7 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
   font-size: 11px;
   color: var(--ink-2);
 }
+.beat .act-msg:empty { min-height: 0; }
 /* What the keys do, said once under the stage row rather than on every button. */
 .keys {
   flex-basis: 100%;
@@ -1050,7 +1064,7 @@ footer {
   .bar { flex-wrap: wrap; gap: 8px 12px; }
   .bar .track { flex-basis: 100%; }
   .bar .live { flex-basis: 8rem; }
-  .bar ~ .sec .b-body { scroll-margin-block-start: 12rem; }
+  .bar ~ .sec :is(.b-body, .acts, .note, .act, .why, .quote-ask) { scroll-margin-block-start: 12rem; }
   /* Six tiles in two columns make three full rows. */
   .counts { grid-template-columns: 1fr 1fr; }
   .sec-head { flex-wrap: wrap; }

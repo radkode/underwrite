@@ -537,11 +537,24 @@ class TheWalk(unittest.TestCase):
         self.assertIn('data-action="next">Next item</button>', other)
         self.assertIn("Save note keeps your words on this item without deciding.", row)
         self.assertIn("Next item leaves this decision open", row)
-        # a clean beat on the stage offers no decision, so no help line either
+        self.assertIn("Your unsent draft stays on this item in this tab.", row)
+        # A clean item has no decision to confirm.
         clean = self.live([beat(n=1, state="clean")])
         self.assertNotIn("acts-decide", clean)
         self.assertNotIn("acts-help", clean)
         self.assertIn('data-action="note">Save note</button>', clean)
+
+    def test_unverified_item_explains_the_field_and_navigation_without_a_decision(self):
+        item = beat(n=1, state="unverified")
+        row = self.live([item]).split('id="stage"')[1].split('<div class="acts"')[1].split("</div>")[0]
+        self.assertIn('aria-describedby="effects-1"', row)
+        self.assertIn('id="effects-1"', row)
+        self.assertIn("No decision needed", row)
+        self.assertIn("Save note keeps your words on this item in the local report.", row)
+        self.assertIn("Ask question sends your text to the agent, who replies here", row)
+        self.assertIn("Next item moves on. Your unsent draft stays on this item in this tab.", row)
+        self.assertNotIn("Final after confirmation", row)
+        self.assertNotIn("action-guide", rr.beat_html(item, [], True))
 
     def test_the_stage_row_says_what_the_keys_do(self):
         decision = beat(n=3, state="flag", resolution_kind="decision",
@@ -841,6 +854,7 @@ class DelegatedActionControls(unittest.TestCase):
             html,
         )
         self.assertNotIn(">Accept</button>", html)
+        self.assertIn("Implement asks the agent to apply, verify and commit", html)
 
     def test_review_flags_offer_inclusion_through_the_compatible_action(self):
         html = self.render(
@@ -851,6 +865,10 @@ class DelegatedActionControls(unittest.TestCase):
             '<button class="act primary" data-action="accept">Include in review</button>',
             html,
         )
+        self.assertIn("Final after confirmation", html)
+        self.assertIn("Your words stay on this item. The agent drafts the GitHub comment separately.", html)
+        self.assertIn("You approve the full review before posting.", html)
+        self.assertIn("Drop dismisses this item. Pick a category and type why. Both stay in the local report.", html)
 
     def test_report_flags_offer_inclusion_in_the_local_report(self):
         html = self.render(report_session(), self.flag())
@@ -860,6 +878,7 @@ class DelegatedActionControls(unittest.TestCase):
             html,
         )
         self.assertIn("Outcome: report only", html)
+        self.assertIn("Include in report adds the finding to the local report without posting it.", html)
         self.assertNotIn("Include in review", html)
 
         included = rr.render(
@@ -993,6 +1012,8 @@ class DelegatedActionControls(unittest.TestCase):
             html,
         )
         self.assertIn('placeholder="record the decision in your own words"', html)
+        self.assertIn("Record decision saves your answer and closes this question.", html)
+        self.assertNotIn("Implement asks", html)
         self.assertIn("['decide', 'question'].includes(button.dataset.action)", html)
         self.assertIn("!(note && note.value.trim())", html)
         self.assertIn("enter the decision first", html)
@@ -2122,6 +2143,31 @@ class RenderCli(unittest.TestCase):
         self.assertEqual(page.count('id="evidence-1"'), 1)
         self.assertEqual(page.count('id="evidence-2"'), 1)
         self.assertIn('href="#evidence-2"', page)
+
+    def test_invalid_legacy_numbers_leave_the_last_saved_report_intact(self):
+        self.put(beat(n=1, where="first.py:3"))
+        self.assertEqual(self.run_cli("--standalone").returncode, 0)
+        report = self.root / "report.html"
+        saved = report.read_bytes()
+        other = self.root / "beats" / "other.json"
+        for number in (0, -1, "0", "-1", "bad", None):
+            other.write_text(json.dumps(beat(n=number, where="second.py:7")), encoding="utf-8")
+            for mode in ("--standalone", "--live"):
+                with self.subTest(number=number, mode=mode):
+                    result = self.run_cli(mode)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("other.json", result.stderr)
+                    self.assertIn("positive integer", result.stderr)
+                    self.assertEqual(report.read_bytes(), saved)
+            with self.assertRaisesRegex(rr.StoreError, "other.json"):
+                rr.SessionStore.legacy_presentation_snapshot(self.root)
+
+        other.write_text(json.dumps(beat(n=2, where="second.py:7")), encoding="utf-8")
+        for mode in ("--standalone", "--live"):
+            self.assertEqual(self.run_cli(mode).returncode, 0)
+            for n in (1, 2):
+                self.assertEqual(self.page().count(f'id="evidence-{n}"'), 1)
+                self.assertIn(f'href="#evidence-{n}"', self.page())
 
     def test_the_masthead_links_the_pr_and_its_head_through_the_real_entry_point(self):
         """The allowlist the links are gated on is built by the store, not by a caller."""

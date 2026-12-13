@@ -411,8 +411,10 @@ mode shows that implementation is blocked instead. A decision-only flag with top
 `resolution_kind: "decision"` shows Record decision. Save note and Ask question remain
 available on any beat, and Next item works anywhere. The page writes its URL to
 `$R/serve.json`. Type in the shared field, then choose Save note to record an observation
-or Ask question to request an answer. Enter keeps its existing note or decision
-behavior; use Ask question explicitly.
+in the local report or Ask question to send the text to the agent for an answer on
+this item. Next item advances without submitting the draft or deciding an open flag.
+Enter saves a note, records a decision on a decision-only flag, or sends a question
+drafted from a quoted line.
 
 Those labels name the effect while the durable protocol remains stable. Implement,
 Include in review, and Include in report all post the canonical `accept` action.
@@ -729,7 +731,8 @@ In `review` mode, Include in review posts `accept`, so keep the beat `accepted`.
 intended for the PR audience stays accepted even when its recommended fix is a policy
 choice rather than code, because the GitHub review comment is what delivers it. Nothing
 lands per beat until Phase 4 posts the single review, so no review URL exists yet by
-design. Acknowledge the applied accept now; the store keeps its review delivery pending
+design. The reviewer's words stay on the item. Draft the comment separately for their
+approval in Phase 4. Acknowledge the applied accept now. The store keeps delivery pending
 until Phase 4 records the URL, and the page shows Included, review pending. The review
 audience alone never changes an accepted finding to `decided`.
 
@@ -807,10 +810,10 @@ Every render states what the walk covered against what it planned, and names the
 never reached with their tiers. A walk the reviewer left at 6 of 9 says so on its own page.
 Do not describe a short walk as a finished review, in the terminal or in the report.
 
-If two legacy findings use the same positive number for their evidence target, the
-renderer stops before writing the report and names both files. For example, JSON `1`
-and `"1"` both produce `#evidence-1`. Check the files against the original walk,
-give each finding a unique positive integer in its `n` field, then render again.
+The renderer stops before writing the report if a legacy finding number is missing
+or invalid. It names the offending file, or both files for a duplicate number.
+For example, JSON `1` and `"1"` both produce `#evidence-1`. Check the files against the
+original walk, give each finding a unique positive integer in its `n` field, then render again.
 
 Without `--final`, pending and failed delivery are valid live states and remain visibly
 unfinished, as do unresolved review intents, including ones with no findings.
