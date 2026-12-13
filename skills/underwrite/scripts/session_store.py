@@ -169,15 +169,15 @@ def read_legacy_beats(root):
         except UnicodeError as error:
             raise MigrationError(f"{path.name} is not valid UTF-8") from error
         number = beat.get("n") if isinstance(beat, dict) else None
-        if type(number) is int:
-            number = str(number)
-        if isinstance(number, str) and re.fullmatch(r"[1-9][0-9]*", number):
-            if number in filenames:
-                raise MigrationError(
-                    f"duplicate legacy beat {number} in {filenames[number]} and {path.name}. "
-                    "Give each finding a unique positive integer in its n field."
-                )
-            filenames[number] = path.name
+        key = str(number)
+        if not re.fullmatch(r"[1-9][0-9]*", key):
+            raise MigrationError(f"{path.name}: give this finding a positive integer in its n field.")
+        if key in filenames:
+            raise MigrationError(
+                f"duplicate legacy beat {key} in {filenames[key]} and {path.name}. "
+                "Give each finding a unique positive integer in its n field."
+            )
+        filenames[key] = path.name
         beats.append(beat)
     return beats
 

@@ -2123,6 +2123,31 @@ class RenderCli(unittest.TestCase):
         self.assertEqual(page.count('id="evidence-2"'), 1)
         self.assertIn('href="#evidence-2"', page)
 
+    def test_invalid_legacy_numbers_leave_the_last_saved_report_intact(self):
+        self.put(beat(n=1, where="first.py:3"))
+        self.assertEqual(self.run_cli("--standalone").returncode, 0)
+        report = self.root / "report.html"
+        saved = report.read_bytes()
+        other = self.root / "beats" / "other.json"
+        for number in (0, -1, "0", "-1", "bad", None):
+            other.write_text(json.dumps(beat(n=number, where="second.py:7")), encoding="utf-8")
+            for mode in ("--standalone", "--live"):
+                with self.subTest(number=number, mode=mode):
+                    result = self.run_cli(mode)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("other.json", result.stderr)
+                    self.assertIn("positive integer", result.stderr)
+                    self.assertEqual(report.read_bytes(), saved)
+            with self.assertRaisesRegex(rr.StoreError, "other.json"):
+                rr.SessionStore.legacy_presentation_snapshot(self.root)
+
+        other.write_text(json.dumps(beat(n=2, where="second.py:7")), encoding="utf-8")
+        for mode in ("--standalone", "--live"):
+            self.assertEqual(self.run_cli(mode).returncode, 0)
+            for n in (1, 2):
+                self.assertEqual(self.page().count(f'id="evidence-{n}"'), 1)
+                self.assertIn(f'href="#evidence-{n}"', self.page())
+
     def test_the_masthead_links_the_pr_and_its_head_through_the_real_entry_point(self):
         """The allowlist the links are gated on is built by the store, not by a caller."""
         store = self.frozen_store(diff="diff --git a/src/app.py b/src/app.py\n")
