@@ -603,6 +603,8 @@ h1 .num { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .quote-ask {
   width: 100%;
   border: 0;
+  background: transparent;
+  color: inherit;
   text-align: left;
   cursor: pointer;
 }
